@@ -77,7 +77,7 @@ export class Room {
     this.gameId = 0;
     this.history = [];
     this.catalog = null; // режим «По памяти»: треки, из которых игроки выбирают ответ
-    this.duel = false; // идёт дуэль на вылет
+    this.duel = false; // идёт дуэль на вылет, а в игре одному бесконечная игра
     this.spared = false; // все ошиблись на последнем сердечке, поэтому никто не выбыл
     this.touched = Date.now();
   }
@@ -156,7 +156,7 @@ export class Room {
         if (!host || this.phase !== 'lobby') return;
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
-        if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
+        if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
@@ -224,12 +224,12 @@ export class Room {
       return;
     }
     const duel = this.settings.duel && this.settings.mode !== 'whose';
-    if (duel && this.online().length < 2) {
+    if (duel && !this.solo && this.online().length < 2) {
       this.toLobby({ key: 'needRival' });
       return;
     }
     this.duel = duel;
-    this.total = duel ? DUEL_ROUNDS : this.settings.rounds;
+    this.total = duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
     this.gameId++;
     this.n = 0;
     this.history = [];
@@ -410,7 +410,7 @@ export class Room {
 
   async nextRound(gameId) {
     const alive = [...this.players.values()].filter((p) => p.hearts > 0).length;
-    if (this.n >= this.total || (this.duel && alive < 2)) {
+    if (this.n >= this.total || (this.duel && alive < (this.solo ? 1 : 2))) {
       this.phase = 'final';
       this.round = null;
       this.broadcast();
@@ -538,7 +538,7 @@ export class Room {
   takeHearts(answers) {
     const alive = [...this.players.values()].filter((p) => p.hearts > 0);
     const losers = alive.filter((p) => !answers.get(p.id)?.right);
-    this.spared = losers.length === alive.length && alive.every((p) => p.hearts === 1);
+    this.spared = !this.solo && losers.length === alive.length && alive.every((p) => p.hearts === 1);
     for (const p of this.players.values()) p.lost = !this.spared && losers.includes(p);
     for (const p of losers) {
       if (this.spared) break;
@@ -592,7 +592,6 @@ export class Room {
       phase: this.phase,
       settings: this.settings,
       duel: this.duel,
-      total: this.total,
       spared: open && this.spared,
       notice: this.notice,
       me: p.publicId,

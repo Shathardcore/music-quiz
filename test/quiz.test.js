@@ -442,3 +442,20 @@ test('«По памяти»: после промаха видно, какие и
   const { round } = await a.until((s) => s.round?.misses.length === 1);
   assert.deepEqual(round.misses[0].common, { One: ['EMINEM'], Two: ['Eminem'], Three: [], Four: ['Dido'] }[answer]);
 });
+
+test('бесконечная игра одному: идёт дольше обычной и кончается на третьем промахе', async (t) => {
+  const plan = `${'+'.repeat(33)}-+.-`; // треков 10, поэтому пул начинается заново
+  const { client } = await setup(t, fakeMusic, { solo: true, revealMs: 1 });
+  const a = await client('anna', '', (m, c) => {
+    if (m.phase !== 'play' || m.round.mine !== null) return;
+    const right = m.round.options.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+    c.send({ type: 'answer', n: m.n, choice: plan[m.n - 1] === '+' ? right : (right + 1) % 4 });
+  });
+  a.send({ type: 'likes', tracks: tracks('A', 10) });
+  a.send({ type: 'settings', duel: true, rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.n, plan.length);
+  assert.deepEqual([end.players[0].hearts, end.players[0].stats.right], [0, 34]);
+  assert.ok(!a.all.some((m) => m.spared));
+});

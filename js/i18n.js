@@ -80,6 +80,8 @@ const TEXT = {
   hardAbout: ['Варианты одного артиста', 'Варіанти одного артиста', 'All options by one artist'],
   duel: ['Дуэль', 'Дуель', 'Duel'],
   duelAbout: ['На вылет: ошибка отнимает сердечко', 'На виліт: помилка забирає сердечко', 'Knockout: a miss costs a heart'],
+  endless: ['Без конца', 'Без кінця', 'Endless'],
+  endlessAbout: ['Пока не кончатся три сердечка', 'Поки не скінчаться три сердечка', 'Until three hearts run out'],
   needRival: ['Для дуэли нужны двое', 'Для дуелі потрібні двоє', 'A duel needs two players'],
   lives: ['Сердечки', 'Сердечка', 'Hearts'],
   livesLeft: ['Сердечек: {n}', 'Сердечок: {n}', 'Hearts: {n}'],
