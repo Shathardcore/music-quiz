@@ -1,6 +1,7 @@
 import { CAT_NAMES, catSvg } from './cats.js';
 import { CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
+import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
 import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, saveTrack } from './spotify.js';
@@ -40,6 +41,13 @@ function el(spec, ...rest) {
       }
     }
   }
+  return node;
+}
+
+/** Узел с готовой SVG-картинкой из нашего кода. */
+function drawing(spec, svg, label) {
+  const node = el(spec, label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' });
+  node.innerHTML = svg;
   return node;
 }
 
@@ -239,9 +247,9 @@ function intro(...content) {
   clearInterval(ticker);
   app.replaceChildren(el('section.home',
     el('div.stack',
-      el('div', el('h1', 'Guezus'), el('p.lead', 'Музыкальная викторина по вашим любимым трекам. Кто быстрее узнал трек, тот и забрал очки.')),
+      el('div', el('h1', drawing('span.logo', wordmark(true), 'Guezus')), el('p.lead', 'Музыкальная викторина по вашим любимым трекам. Кто быстрее узнал трек, тот и забрал очки.')),
       content),
-    el('div.still', { 'aria-hidden': 'true' }, disc(el('span.big', '33')), cassette())));
+    el('div.still', { 'aria-hidden': 'true' }, disc(drawing('span.big', letterG())), cassette())));
 }
 
 function startLogin() {
@@ -456,7 +464,7 @@ function cassette() {
     <rect x="2" y="2" width="396" height="248" rx="16" fill="url(#shell)"/><rect x="3" y="3" width="394" height="246" rx="15" fill="none" stroke="#a9bf8a" stroke-opacity=".5"/>
     <rect x="26" y="22" width="348" height="164" rx="8" fill="url(#label)"/>
     <g stroke="#6d6430" stroke-opacity=".6"><path d="M66 58H352M66 82H352"/></g>
-    <text x="38" y="60" class="side">A</text><text x="76" y="54" class="hand">Guezus</text><text x="76" y="79" class="hand small">для своих</text>
+    <text x="38" y="60" class="side">A</text><path transform="translate(74 54) scale(.4)" d="${WORD}" fill="#26351f"/><text x="76" y="79" class="hand">для своих</text>
     <rect x="26" y="150" width="348" height="16" fill="#5c7a4b"/>
     <rect x="92" y="94" width="216" height="62" rx="31" fill="#1c2717"/><rect x="164" y="106" width="72" height="38" rx="4" fill="#3a2f20"/>
     <g class="reel" style="transform-origin:128px 125px"><circle cx="128" cy="125" r="21" fill="#e8dfb8"/><path d="M128 110v7M128 133v7M115 117.500l6 3.500M135 129l6 3.500M115 132.500l6-3.500M135 121l6-3.500" stroke="#1c2717" stroke-width="5"/><circle cx="128" cy="125" r="21" fill="none" stroke="#1c2717" stroke-width="3"/></g>
@@ -470,7 +478,7 @@ function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    inGame ? counter(n, state.settings.rounds) : el('span.brand', 'Guezus'),
+    inGame ? counter(n, state.settings.rounds) : drawing('span.brand', mark() + wordmark(), 'Guezus'),
     inGame && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
     inGame && el('span.modename', MODES[state.settings.mode][0]),
     canSetVolume && el('div.volume', el('span', { 'aria-hidden': 'true' }, 'Громкость'), volumeKnob(audio.volume, (v) => {
@@ -687,7 +695,7 @@ function gameScreen(discNode, under, main) {
 function loading(fresh) {
   if (state.round) loadAudio(state.n, state.round.audio);
   if (fresh && state.round === null) tick({ pitch: 700, body: 90, level: 1.4 }); // пластинка легла на диск
-  if (fresh) gameScreen(disc(el('span.big', '♪')), null, el('div.verdict', el('p.big', 'Ставлю пластинку')));
+  if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', 'Ставлю пластинку')));
 }
 
 function verdict() {
