@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
+import { prepareSearch, searchTracks } from '../js/search.js';
 import { toTracks } from '../js/spotify.js';
 
 const tracks = (prefix, n) => Array.from({ length: n }, (_, i) => ({ title: `${prefix} song ${i}`, artist: `${prefix} artist ${i}` }));
@@ -287,4 +288,46 @@ test('тексты: три языка с одинаковыми метками �
   assert.deepEqual([1, 3, 5, 11, 21].map((n) => say('ru', n)), ['1 трек', '3 трека', '5 треков', '11 треков', '21 трек']);
   assert.deepEqual([1, 3, 5, 12].map((n) => say('uk', n)), ['1 трек', '3 треки', '5 треків', '12 треків']);
   assert.deepEqual([1, 3].map((n) => say('en', n)), ['1 track', '3 tracks']);
+});
+
+test('подсказки: начало названия, слово, исполнитель, латиница', () => {
+  const list = prepareSearch([['Моя группа', 'Кто-то'], ['Группа крови', 'Кино'], ['Forever', 'Drake', 'Drake, Eminem'], ['Кукушка', 'Кино']]
+    .map(([title, artist, artists = artist]) => ({ title, artist, artists })));
+  const find = (q) => searchTracks(list, q).map((h) => h.index);
+  assert.deepEqual(find('груп'), [1, 0]);
+  assert.deepEqual(find('gruppa'), [1, 0]);
+  assert.deepEqual(find('кино кук'), [3]);
+  assert.deepEqual(find('eminem'), [2]);
+  assert.deepEqual([find('  '), find('zzz')], [[], []]);
+});
+
+test('режим «По памяти»: ответ из списка, чужие ответы видны после раунда', async (t) => {
+  const { client } = await setup(t);
+  const lists = {};
+  const play = (pick) => (m, c) => {
+    if (m.type === 'catalog') lists[c.joined.id] = m.tracks;
+    if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice: pick(m, lists[c.joined.id]) });
+  };
+  const right = (m, list) => list.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+  const a = await client('anna', '', play(right));
+  const b = await client('boris', '', play((m, list) => (right(m, list) + 1) % list.length));
+  const v = await client('vera', '', play(() => -1));
+  a.send({ type: 'likes', tracks: tracks('A', 12) });
+  a.send({ type: 'settings', mode: 'typed', hard: true, rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(lists.vera.length, 12);
+  const score = Object.fromEntries(end.players.map((p) => [p.name, p.stats.right]));
+  assert.deepEqual(score, { anna: 5, boris: 0, vera: 0 });
+  for (const m of a.all.filter((s) => s.phase === 'play')) assert.ok(m.round.correct === null && m.round.options.length <= 1);
+  for (const c of [a, b, v]) {
+    for (const { round, players } of c.all.filter((m) => m.phase === 'reveal')) {
+      const id = (name) => players.find((p) => p.name === name).id;
+      assert.deepEqual([round.options.length, round.options[0].title, round.correct], [2, round.answer.title, [0]]);
+      assert.deepEqual(round.picks, [[id('anna')], [id('boris')]]);
+      assert.equal(round.mine, { anna: 0, boris: 1, vera: -1 }[c.joined.id]);
+    }
+  }
+  const late = await client('gleb');
+  await late.until(() => late.all.some((m) => m.type === 'catalog'));
 });

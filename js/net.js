@@ -69,7 +69,10 @@ function accept(room, conn, hostId) {
   });
 }
 
-/** Создаёт комнату. on: {state, error}. Возвращает {send, close}. */
+/** Ведущий и одиночная игра получают сообщения комнаты без сети. */
+const deliver = (on) => (msg) => (msg.type === 'catalog' ? on.catalog(msg.tracks) : on.state(msg));
+
+/** Создаёт комнату. on: {state, catalog, error}. Возвращает {send, close}. */
 export function host({ id, name }, on) {
   let peer;
   let relay;
@@ -83,7 +86,7 @@ export function host({ id, name }, on) {
       if (room || closed) return;
       clearTimeout(timer);
       room = new Room(code, createMusic());
-      room.join({ id, name, send: on.state });
+      room.join({ id, name, send: deliver(on) });
     };
     const connection = (conn) => room && accept(room, conn, id);
     const noPeer = () => {
@@ -128,11 +131,11 @@ export function host({ id, name }, on) {
 /** Игра одному: та же комната, но без сети и приглашений. */
 export function solo({ id, name }, on) {
   const room = new Room('', createMusic(), { solo: true });
-  room.join({ id, name, send: on.state });
+  room.join({ id, name, send: deliver(on) });
   return { send: (msg) => room.handle(id, msg), close: () => room.close() };
 }
 
-/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, lost, error}. */
+/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, catalog, lost, error}. */
 export function guest({ id, name, code }, on) {
   let conn = null; // выигравшее соединение
   let closed = false;
@@ -194,6 +197,7 @@ export function guest({ id, name, code }, on) {
         if (msg.type === 'hello') greeted = msg.v === VERSION;
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
         else if (msg.type === 'replaced') finish(t('otherTab'));
+        else if (msg.type === 'catalog') on.catalog(msg.tracks);
         else if (msg.type === 'state' && !greeted) finish(t('oldVersion')); // у ведущего открыта старая страница
         else if (msg.type === 'state') {
           clearTimeout(timer);

@@ -5,11 +5,13 @@ import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
+import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'notes', 'whose'];
+const MODES = ['liked', 'similar', 'notes', 'typed', 'whose'];
+const NO_HARD = ['typed', 'whose']; // без вариантов-треков хард не действует
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -155,6 +157,7 @@ function soundButton(show) {
 
 let link = null; // {send, close}
 let state = null;
+let catalog = []; // режим «По памяти»: треки для подсказок
 let likes = hasSession() ? store.get('likes') : null; // null: не вошёл через Spotify
 let visitor = likes ? null : store.get('guest'); // гость без Spotify: {artists: [{id, name, picture}], tracks}
 let photo = likes ? store.get('photo') : null; // фото профиля Spotify
@@ -222,6 +225,7 @@ function enter(connect, name, code = '') {
         queueMicrotask(introduce);
       }
     },
+    catalog: (tracks) => (catalog = prepareSearch(tracks)),
     lost: () => toast(t('reconnecting')),
     error: leave,
   });
@@ -575,7 +579,7 @@ function segment(name, values) {
   return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, String(v))));
 }
 
-const isHard = () => state.settings.hard && state.settings.mode !== 'whose'; // в «Чей лайк» хард не действует
+const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.includes(mode);
 const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '');
 
 /** Рубильник: рычаг опущен на контакт, значит включено. */
@@ -613,8 +617,8 @@ function lobby(fresh) {
     b.disabled = !state.isHost;
   }
   $('.hard').setAttribute('aria-checked', String(isHard()));
-  $('.hard').classList.toggle('off', state.settings.mode === 'whose');
-  $('.hard').disabled = !state.isHost || state.settings.mode === 'whose';
+  $('.hard').classList.toggle('off', NO_HARD.includes(state.settings.mode));
+  $('.hard').disabled = !state.isHost || NO_HARD.includes(state.settings.mode);
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
@@ -632,7 +636,7 @@ function lobby(fresh) {
 
 // Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
-const recordName = (mode) => (isHard() ? `${mode}-hard` : mode);
+const recordName = (mode) => (isHard(mode) ? `${mode}-hard` : mode);
 const recordKey = (mode) => `${recordName(mode)}:${state.settings.rounds}:${state.settings.seconds}`;
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 
@@ -804,6 +808,43 @@ function answerButton(o, i) {
     el('span.picks'));
 }
 
+/** Строка ввода с подсказками. Ответ: выбранный из них трек, стрелки и Enter работают как мышь. */
+function typingBox() {
+  const answer = (choice) => send({ type: 'answer', n: state.n, choice });
+  const list = el('div.found', { id: 'hints', role: 'listbox' });
+  let hits = [];
+  let active = 0;
+  const mark = () => {
+    [...list.children].forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
+    if (hits.length) input.setAttribute('aria-activedescendant', `hint${active}`);
+    else input.removeAttribute('aria-activedescendant');
+  };
+  const input = el('input', { type: 'text', placeholder: t('typeTrack'), 'aria-label': t('typeTrack'), role: 'combobox', 'aria-controls': 'hints', 'aria-expanded': 'false', 'aria-autocomplete': 'list', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
+    oninput: () => {
+      hits = searchTracks(catalog, input.value);
+      active = 0;
+      list.replaceChildren(...hits.map((h, i) => el('button', { type: 'button', role: 'option', id: `hint${i}`, tabindex: -1, onclick: () => answer(h.index) }, el('span.text', el('b', h.title), el('span', credits(h))))));
+      if (!hits.length && input.value.trim()) list.append(el('p', t('nothingFound')));
+      input.setAttribute('aria-expanded', String(hits.length > 0));
+      mark();
+    },
+    onkeydown: (e) => {
+      if (!hits.length || e.isComposing) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        active = (active + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+        mark();
+      } else if (e.key === 'Enter' && !e.repeat) {
+        e.stopPropagation(); // иначе в игре одному этот же Enter сразу пропустит ответ
+        tick();
+        answer(hits[active].index);
+      }
+    },
+    onfocus: () => matchMedia('(pointer: coarse)').matches && input.scrollIntoView({ block: 'start' }), // место под клавиатуру
+  });
+  return el('div.typing', input, el('button.btn.quiet', { type: 'button', onclick: () => answer(-1) }, t('dontKnow')), list);
+}
+
 const nextRound = () => send({ type: 'next', n: state.n });
 
 function round(fresh) {
@@ -820,7 +861,7 @@ function round(fresh) {
         el('div.verdict', { 'aria-live': 'polite' },
           playing ? question(r) : [el('p.big', verdict()), el('p', originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
-        el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        playing && r.kind === 'typed' && r.mine === null ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults')),
       ]);
     if (playing) {
@@ -838,11 +879,15 @@ function round(fresh) {
     } else {
       buzz(r.mine !== null && r.correct.includes(r.mine) ? [14, 40, 22] : 30);
     }
+    if (!playing && r.kind === 'typed') scrollTo(0, 0); // при вводе экран телефона был прокручен к строке
     if (!playing && r.kind === 'notes') {
       audio.currentTime = 0;
       playAudio();
     }
   }
+  const typing = app.querySelector('.typing');
+  if (typing && r.mine !== null) typing.replaceWith(el('div.answers', r.options.length ? r.options.map(answerButton) : el('p', t('dontKnow'))));
+  else if (typing && fresh && matchMedia('(pointer: fine)').matches) typing.querySelector('input').focus({ preventScroll: true });
   app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
     b.disabled = !playing || r.mine !== null;

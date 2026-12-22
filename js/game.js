@@ -1,6 +1,6 @@
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'notes', 'whose'];
+export const MODES = ['liked', 'similar', 'notes', 'typed', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -25,6 +25,13 @@ export function shuffle(list) {
 }
 
 const multiplier = (streak) => MULTIPLIERS[Math.min(streak, MULTIPLIERS.length) - 1] ?? 1;
+
+/** Одна и та же песня, даже если у игроков она записана с разным порядком исполнителей. */
+function sameSong(a, b) {
+  const credits = (t) => new Set([t.artist, ...(t.artists ?? '').split(', ')].map(norm).filter(Boolean));
+  const other = credits(b);
+  return norm(a.title) === norm(b.title) && [...credits(a)].some((name) => other.has(name));
+}
 
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
@@ -63,6 +70,7 @@ export class Room {
     this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
     this.gameId = 0;
     this.history = [];
+    this.catalog = null; // режим «По памяти»: треки, из которых игроки выбирают ответ
     this.touched = Date.now();
   }
 
@@ -81,9 +89,14 @@ export class Room {
       this.players.set(id, p);
     }
     p.send = send;
+    this.sendCatalog(p);
     this.pickHost();
     this.broadcast();
     return p;
+  }
+
+  sendCatalog(p) {
+    if (this.catalog) p.send({ type: 'catalog', tracks: this.catalog });
   }
 
   leave(id, send) {
@@ -201,6 +214,8 @@ export class Room {
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
     this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
     for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats() });
+    this.catalog = this.settings.mode === 'typed' ? [...this.pool.values()].map(({ title, artist, artists }) => ({ title, artist, artists })) : null;
+    this.online().forEach((p) => this.sendCatalog(p));
     this.queues = null;
     this.next = this.prepare();
     this.nextRound(this.gameId);
@@ -261,6 +276,7 @@ export class Room {
   pickRound(pick) {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
+    if (this.settings.mode === 'typed') return this.typedRound(pick);
     return this.likedRound(pick);
   }
 
@@ -270,6 +286,12 @@ export class Room {
     const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
     const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
     return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track.owners) }, track.owners);
+  }
+
+  /** Вариантов нет: игрок присылает номер трека из общего списка. */
+  async typedRound({ track }) {
+    const media = await this.music.preview(track);
+    return media && this.makeRound(track, [], [], media, { kind: 'liked', ...this.credit(track.owners) });
   }
 
   /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
@@ -410,10 +432,12 @@ export class Room {
 
   answer(p, { n, choice }) {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
-    if (!Number.isInteger(choice) || choice < 0 || choice >= this.round.options.length) return;
+    const typed = this.settings.mode === 'typed'; // здесь -1 значит «не знаю»
+    if (!Number.isInteger(choice) || choice < (typed ? -1 : 0) || choice >= (typed ? this.catalog : this.round.options).length) return;
     const total = this.settings.seconds * 1000;
     const ms = Math.min(total, Date.now() - this.startedAt);
-    const right = !this.round.bluffers.has(p.id) && this.round.correct.includes(choice);
+    const right = typed ? choice >= 0 && sameSong(this.catalog[choice], this.round.answer)
+      : !this.round.bluffers.has(p.id) && this.round.correct.includes(choice);
     const points = right ? Math.round(MAX_POINTS * (1 - ms / total)) : 0;
     this.round.answers.set(p.id, { choice, points, right, ms });
     this.broadcast();
@@ -429,6 +453,7 @@ export class Room {
   reveal() {
     if (this.phase !== 'play') return;
     this.phase = 'reveal';
+    if (this.settings.mode === 'typed') this.collectGuesses();
     const { answers, bluffers, answer } = this.round;
     const fooled = [...answers].filter(([id, a]) => !bluffers.has(id) && !a.right).length;
     const guessers = [...this.players.values()].filter((p) => !bluffers.has(p.id) && (p.send || answers.has(p.id))).length;
@@ -441,6 +466,22 @@ export class Room {
     const { gameId } = this;
     this.after(this.revealMs, () => this.nextRound(gameId));
     this.broadcast();
+  }
+
+  /** После раунда ввод показывается как обычные варианты: верный трек и всё, что вписали вместо него. */
+  collectGuesses() {
+    const { answer, answers, options, correct } = this.round;
+    const guessed = [];
+    options.push({ title: answer.title, artist: answer.artist, artists: answer.artists });
+    correct.push(0);
+    for (const a of answers.values()) {
+      if (a.choice < 0) continue;
+      if (!a.right && !guessed.includes(a.choice)) {
+        guessed.push(a.choice);
+        options.push(this.catalog[a.choice]);
+      }
+      a.choice = a.right ? 0 : guessed.indexOf(a.choice) + 1;
+    }
   }
 
   /** Очки раунда: 0–100 за скорость, умноженные на серию верных ответов. Блеф серию не трогает и не умножается. */
@@ -472,6 +513,12 @@ export class Room {
     const r = this.round;
     const open = this.phase === 'reveal';
     const places = this.places();
+    let options = r?.options;
+    let mine = r?.answers.get(p.id)?.choice ?? null;
+    if (this.phase === 'play' && this.settings.mode === 'typed' && mine >= 0 && mine !== null) {
+      options = [this.catalog[mine]]; // пока раунд идёт, игрок видит только свой ответ
+      mine = 0;
+    }
     const shown = ({ key, title, artist, artists, cover, id, isrc }) => ({ title, artist, artists, cover, id, isrc, liked: p.likes.has(key) });
     return {
       type: 'state',
@@ -517,8 +564,8 @@ export class Room {
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
         // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
-        options: this.phase === 'loading' ? null : r.options,
-        mine: r.answers.get(p.id)?.choice ?? null,
+        options: this.phase === 'loading' ? null : options,
+        mine,
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
         answer: open ? shown(r.answer) : null,
