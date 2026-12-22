@@ -458,7 +458,7 @@ dialog .btn { flex: 1 1 130px; }
   .stage:has(.verdict):not(:has(.track)) .verdict { grid-row: 1 / span 3; align-self: center; }
   .stage .track b { font-size: 1.15rem; }
   .board:not(.full) thead th { font-size: 0; padding-block: 0; }
-  .board:not(.full) thead th:nth-child(4) { width: 50px; }
+  .board:not(.full) thead th:nth-child(4) { width: 60px; }
   .board:not(.full) tbody tr:first-child > * { border-top: 0; }
   .verdict .big { font-size: 1.6rem; }
   .verdict p + p { font-size: .95rem; line-height: 1.3; }

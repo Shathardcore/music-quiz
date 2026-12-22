@@ -1205,12 +1205,12 @@ addEventListener('keydown', (e) => {
 
 async function boot() {
   await settlePlayer();
+  const mine = tabSeat();
+  seat = mine ?? await freeSeat();
   const query = new URLSearchParams(location.search);
   if (youtube.isReturn(location.hash)) await callback(true);
   else if (query.has('code') || query.has('error')) await callback(false);
   else {
-    const mine = tabSeat();
-    seat = mine ?? await freeSeat();
     // Приглашение в другую комнату важнее. Игре одному для звука нужно нажатие, поэтому она ждёт на главной.
     if (mine && mine.role !== 'solo' && (!invitedTo() || invitedTo() === mine.code) && (member() || visitor)) await comeBack(mine);
     else home();
