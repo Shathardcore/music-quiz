@@ -300,13 +300,31 @@ function langSwitch() {
     } }, name)));
 }
 
+/** Пасхалка: пять быстрых нажатий по пластинке на главной открывают соседнюю игру. */
+function secretDisc() {
+  const node = disc(drawing('span.big', letterG()));
+  let taps = 0;
+  let timer;
+  node.addEventListener('click', () => {
+    if (link) return; // идёт вход в комнату
+    clearTimeout(timer);
+    timer = setTimeout(() => (taps = 0), 1500);
+    taps++;
+    tick({ pitch: 1500 + taps * 400, body: 120 + taps * 40 });
+    buzz(8);
+    node.animate([{ transform: 'none' }, { transform: `scale(${1 - taps * 0.012}) rotate(${taps * 3}deg)` }, { transform: 'none' }], 220);
+    if (taps === 5) location.href = 'https://shathardcore.github.io/gamezus/';
+  });
+  return node;
+}
+
 function intro(...content) {
   clearInterval(ticker);
   app.replaceChildren(el('header.bar.top', langSwitch()), el('section.home',
     el('div.stack',
       el('div', el('h1', logoButton('button.logo', wordmark(true))), el('p.lead', t('lead'))),
       content),
-    el('div.still', { 'aria-hidden': 'true' }, disc(drawing('span.big', letterG())), cassette())));
+    el('div.still', { 'aria-hidden': 'true' }, secretDisc(), cassette())));
 }
 
 function startLogin() {
