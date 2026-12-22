@@ -9,12 +9,13 @@ const tracks = (prefix, n) => Array.from({ length: n }, (_, i) => ({ title: `${p
 const fakeMusic = {
   preview: async (t) => ({ audio: `https://x/${encodeURIComponent(t.title)}.mp3`, cover: null }),
   similar: async (t) => tracks(`like-${t.artist}`, 6).map((s, i) => ({ ...s, id: `${t.artist}-${i}` })),
+  sameArtist: async (t) => [t.title, `${t.title} / medley`, 'Alpha', 'Beta', 'Gamma', 'Delta'].map((title) => ({ title, artist: t.artist })),
   previewById: async (id) => ({ audio: `https://x/${id}.mp3`, cover: null }),
 };
 
 /** Комната с игроками без сети. Сообщения копируются, как при настоящей передаче. */
-async function setup(t, music = fakeMusic) {
-  const room = new Room('TESTS', music, { loadMs: 300, revealMs: 30 });
+async function setup(t, music = fakeMusic, options = {}) {
+  const room = new Room('TESTS', music, { loadMs: 300, revealMs: 30, ...options });
   t.after(() => room.close());
   const client = async (id, code, onState = () => {}) => {
     const c = { all: [], waiters: new Set() };
@@ -50,7 +51,7 @@ const answerWith = (choice) => (m, c) => {
   if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
 };
 
-for (const mode of ['liked', 'similar', 'notes']) {
+for (const mode of ['liked', 'hard', 'similar', 'notes']) {
   test(`игра целиком, режим ${mode}`, async (t) => {
     const { client } = await setup(t);
     const a = await client('anna', '', answerWith(0));
@@ -69,6 +70,10 @@ for (const mode of ['liked', 'similar', 'notes']) {
       const { options, correct, answer, origin } = m.round;
       assert.equal(new Set(options.map((o) => o.title)).size, 4);
       assert.equal(options[correct[0]].title, answer.title);
+      if (mode === 'hard') {
+        assert.equal(new Set(options.map((o) => o.artist)).size, 1);
+        assert.ok(!options.some((o) => o.title.includes('medley')));
+      }
       assert.equal(origin.names.length, 1);
       assert.equal(/^[AB] song/.test(answer.title), mode !== 'similar');
     }
@@ -77,7 +82,9 @@ for (const mode of ['liked', 'similar', 'notes']) {
     assert.equal(new Set(reveals.flatMap((m) => m.round.origin.names)).size, 2);
     const anna = reveals.filter((m) => m.round.correct[0] === 0).length;
     const score = end.players.find((p) => p.name === 'anna').score;
-    assert.ok(anna ? score > 900 * anna && score <= 1000 * anna : score === 0);
+    const best = reveals.reduce((sum, m) => sum + m.players.find((p) => p.name === 'anna').gained, 0);
+    assert.equal(score, best);
+    assert.ok(anna ? score > 90 * anna && score <= 300 * anna : score === 0);
   });
 }
 
@@ -126,6 +133,7 @@ test('мало треков, нет отрывков', async (t) => {
 test('названия', () => {
   assert.equal(cleanTitle('Bohemian Rhapsody - Remastered 2011'), 'Bohemian Rhapsody');
   assert.equal(cleanTitle('Get Lucky (feat. Pharrell Williams) - Radio Edit'), 'Get Lucky');
+  assert.equal(cleanTitle('Get Lucky (Radio Edit - feat. Pharrell Williams)'), 'Get Lucky');
   assert.equal(cleanTitle('Судно (Борис Рыжий)'), 'Судно (Борис Рыжий)');
   assert.equal(trackKey({ artist: 'Кино', title: 'Перемен' }), trackKey({ artist: 'KINO', title: 'Peremen' }));
 });
@@ -172,9 +180,9 @@ test('режим «Чей лайк»: варианты, блеф, таблица
     const id = Object.fromEntries(m.players.map((p) => [p.name, p.id]));
     assert.deepEqual([picks[0], picks[1].toSorted(), picks[2]], [[id.anna], [id.boris, id.vera].toSorted(), []]);
     const gained = Object.fromEntries(m.players.map((p) => [p.name, p.gained]));
-    if (owner === 'anna') assert.deepEqual(gained, { anna: 400, boris: 0, vera: 0 });
-    if (owner === 'vera') assert.deepEqual(gained, { anna: 0, boris: 0, vera: 400 });
-    if (owner === 'boris') assert.ok(gained.boris === 200 && gained.anna === 0 && gained.vera > 900);
+    if (owner === 'anna') assert.deepEqual(gained, { anna: 100, boris: 0, vera: 0 });
+    if (owner === 'vera') assert.deepEqual(gained, { anna: 0, boris: 0, vera: 100 });
+    if (owner === 'boris') assert.ok(gained.boris === 50 && gained.anna === 0 && gained.vera > 90);
     assert.equal(m.players.find((p) => p.name === owner).stats.marks.at(-1), 'own');
   }
   // Блеф виден только владельцу, правильный ответ до конца раунда не виден никому.
@@ -195,7 +203,43 @@ test('таблица: серии, время и точность', async (t) => 
   a.send({ type: 'settings', rounds: 5 });
   a.send({ type: 'start' });
   const { stats } = (await a.until((m) => m.phase === 'final')).players[0];
+  const turns = a.all.filter((m) => m.phase === 'reveal').map((m) => m.players[0]);
+  assert.deepEqual(turns.map((p) => p.multiplier), [1, 2, 1, 1, 2]);
+  assert.deepEqual(turns.map((p) => p.next), [2, 3, 1, 2, 3]);
+  for (const p of turns) assert.ok(p.base >= 0 && p.base <= 100 && p.gained === p.base * p.multiplier);
   assert.deepEqual(stats.marks, ['right', 'right', 'wrong', 'right', 'right']);
   assert.deepEqual([stats.right, stats.total, stats.streak, stats.best], [4, 5, 2, 2]);
   assert.ok(stats.avgMs >= 0 && stats.avgMs < 500);
+});
+
+test('игра одному: без «Чей лайк», следующий раунд по кнопке', async (t) => {
+  const { client } = await setup(t, fakeMusic, { solo: true, revealMs: 60_000 });
+  const a = await client('anna', '', (m, c) => {
+    answerWith(0)(m, c);
+    if (m.phase === 'reveal') {
+      c.send({ type: 'next', n: m.n });
+      c.send({ type: 'next', n: m.n }); // двойное нажатие не пропускает раунд
+    }
+  });
+  a.send({ type: 'likes', tracks: tracks('A', 20) });
+  a.send({ type: 'settings', mode: 'whose', rounds: 5 });
+  await a.until((m) => m.settings.rounds === 5);
+  assert.equal(a.last.settings.mode, 'liked');
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.solo, true);
+  assert.equal(end.players[0].stats.marks.length, 5);
+  assert.equal(end.history.length, 5);
+});
+
+test('в комнате с друзьями раунд нельзя пропустить', async (t) => {
+  const { client } = await setup(t, fakeMusic, { revealMs: 60_000 });
+  const a = await client('anna', '', answerWith(0));
+  a.send({ type: 'likes', tracks: tracks('A', 20) });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'reveal');
+  a.send({ type: 'next', n: 1 });
+  assert.equal(a.last.phase, 'reveal');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(a.last.phase, 'reveal');
 });

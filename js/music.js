@@ -8,14 +8,15 @@ const TRANSLIT = Object.fromEntries(
   }),
 );
 
-const VERSION = /remaster|live|version|edit|mix|feat|mono|stereo|deluxe|bonus|acoustic|anniversary|from |ремастер|версия/i;
+const VERSION = /remaster|demo|live|version|edit|mix|feat|mono|stereo|deluxe|bonus|acoustic|anniversary|from |ремастер|версия/i;
 
 /** «Song (feat. X) - Remastered 2011» → «Song» */
 export function cleanTitle(title) {
-  let t = title.replace(/\s*[([](?:feat|ft|with|prod)\b[^)\]]*[)\]]/gi, '');
+  let t = title.replace(/\s*[([](?:feat|ft|with|prod)\b[^)\]]*[)\]]/gi, '')
+    .replace(/\s+[([][^)\]]*[)\]]/g, (m) => (VERSION.test(m) ? '' : m));
   const parts = t.split(' - ');
   while (parts.length > 1 && VERSION.test(parts.at(-1))) parts.pop();
-  t = parts.join(' - ').replace(/\s*[([][^)\]]*[)\]]\s*$/, (m) => (VERSION.test(m) ? '' : m));
+  t = parts.join(' - ');
   return t.trim() || title.trim();
 }
 
@@ -102,13 +103,24 @@ export function createMusic() {
     return null;
   }
 
+  async function artistOf(track) {
+    const found = (await findOnDeezer(track))?.artist;
+    if (found) return found;
+    const { data = [] } = await deezer(`/search/artist?limit=5&q=${encodeURIComponent(track.artist)}`);
+    return data.find((a) => sameArtist(a.name, track.artist));
+  }
+
+  /** Другие популярные треки того же артиста. */
+  async function sameArtistTracks(track) {
+    const artist = await artistOf(track);
+    if (!artist) return [];
+    const { data = [] } = await deezer(`/artist/${artist.id}/top?limit=30`);
+    return data.map((t) => ({ title: cleanTitle(t.title), artist: track.artist }));
+  }
+
   /** Популярные треки артистов, похожих на автора лайкнутого трека. */
   async function similar(track) {
-    let artist = (await findOnDeezer(track))?.artist;
-    if (!artist) {
-      const { data = [] } = await deezer(`/search/artist?limit=5&q=${encodeURIComponent(track.artist)}`);
-      artist = data.find((a) => sameArtist(a.name, track.artist));
-    }
+    const artist = await artistOf(track);
     if (!artist) return [];
     if (similarCache.has(artist.id)) return similarCache.get(artist.id);
     const { data: related = [] } = await deezer(`/artist/${artist.id}/related?limit=8`);
@@ -126,5 +138,5 @@ export function createMusic() {
     return t?.preview ? { audio: t.preview, cover: t.album?.cover_big ?? null, isrc: t.isrc } : null;
   }
 
-  return { preview, similar, previewById };
+  return { preview, similar, sameArtist: sameArtistTracks, previewById };
 }

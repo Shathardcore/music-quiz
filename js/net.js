@@ -84,6 +84,13 @@ export function host({ id, name }, on) {
   };
 }
 
+/** Игра одному: та же комната, но без сети и приглашений. */
+export function solo({ id, name }, on) {
+  const room = new Room('', createMusic(), { solo: true });
+  room.join({ id, name, send: on.state });
+  return { send: (msg) => room.handle(id, msg), close: () => room.close() };
+}
+
 /** Входит в чужую комнату и переподключается, если связь прервалась. */
 export function guest({ id, name, code }, on) {
   let peer = null;
