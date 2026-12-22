@@ -143,7 +143,9 @@ test('названия', () => {
 test('лайки из ответа Spotify', () => {
   const item = (name, artist, extra = {}) => ({ track: { name, artists: [{ name: artist }], ...extra } });
   const got = toTracks([item('Перемен', 'Кино', { external_ids: { isrc: 'GBDUW0000053' } }), item('mp3', 'Я', { is_local: true }), { track: null }]);
-  assert.deepEqual(got, [{ title: 'Перемен', artist: 'Кино', isrc: 'GBDUW0000053', id: undefined }]);
+  assert.deepEqual(got, [{ title: 'Перемен', artist: 'Кино', artists: 'Кино', isrc: 'GBDUW0000053', id: undefined }]);
+  const [duet] = toTracks([{ track: { name: 'a', artists: [{ name: 'b' }, { name: 'c' }] } }]);
+  assert.deepEqual([duet.artist, duet.artists], ['b', 'b, c']);
   const [clean] = sanitizeLikes([{ title: 'a', artist: 'b', isrc: '../search?q=1' }]).values();
   assert.equal(clean.isrc, null);
 });
@@ -202,15 +204,15 @@ test('таблица: серии, время и точность', async (t) => 
     c.send({ type: 'answer', n: m.n, choice: m.n === 3 ? (right + 1) % 4 : right });
   });
   a.send({ type: 'likes', tracks: tracks('A', 12) });
-  a.send({ type: 'settings', rounds: 5 });
+  a.send({ type: 'settings', rounds: 10 });
   a.send({ type: 'start' });
   const { stats } = (await a.until((m) => m.phase === 'final')).players[0];
   const turns = a.all.filter((m) => m.phase === 'reveal').map((m) => m.players[0]);
-  assert.deepEqual(turns.map((p) => p.multiplier), [1, 2, 1, 1, 2]);
-  assert.deepEqual(turns.map((p) => p.next), [2, 3, 1, 2, 3]);
-  for (const p of turns) assert.ok(p.base >= 0 && p.base <= 100 && p.gained === p.base * p.multiplier);
-  assert.deepEqual(stats.marks, ['right', 'right', 'wrong', 'right', 'right']);
-  assert.deepEqual([stats.right, stats.total, stats.streak, stats.best], [4, 5, 2, 2]);
+  assert.deepEqual(turns.map((p) => p.multiplier), [1, 1.3, 1, 1, 1.3, 1.6, 2, 2, 2, 2]);
+  assert.deepEqual(turns.map((p) => p.next), [1.3, 1.6, 1, 1.3, 1.6, 2, 2, 2, 2, 2]);
+  for (const p of turns) assert.ok(p.base >= 0 && p.base <= 100 && p.gained === Math.round(p.base * p.multiplier));
+  assert.deepEqual(stats.marks, ['right', 'right', 'wrong', ...Array(7).fill('right')]);
+  assert.deepEqual([stats.right, stats.total, stats.streak, stats.best], [9, 10, 7, 7]);
   assert.ok(stats.avgMs >= 0 && stats.avgMs < 500);
 });
 

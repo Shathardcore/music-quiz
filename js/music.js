@@ -25,6 +25,9 @@ export function norm(s) {
   return [...flat].map((c) => TRANSLIT[c] ?? c).join('').replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+/** Все исполнители трека одной строкой. Имя main пишем как name, чтобы у вариантов одного артиста оно совпадало. */
+const allArtists = (t, main = t.artist, name = main.name) => [...new Set([name, ...(t.contributors ?? []).map((c) => (c.id === main.id ? name : c.name))])].join(', ');
+
 export const trackKey = (t) => `${norm(t.artist)}|${norm(cleanTitle(t.title))}`;
 
 function sameArtist(a, b) {
@@ -115,7 +118,7 @@ export function createMusic() {
     const artist = await artistOf(track);
     if (!artist) return [];
     const { data = [] } = await deezer(`/artist/${artist.id}/top?limit=30`);
-    return data.map((t) => ({ title: cleanTitle(t.title), artist: track.artist }));
+    return data.map((t) => ({ title: cleanTitle(t.title), artist: track.artist, artists: allArtists(t, artist, track.artist) }));
   }
 
   /** Популярные треки артистов, похожих на автора лайкнутого трека. */
@@ -128,7 +131,7 @@ export function createMusic() {
       related.map((a) => deezer(`/artist/${a.id}/top?limit=8`).then((r) => r.data ?? [], () => [])),
     );
     const list = tops.flat().filter((t) => t.preview)
-      .map((t) => ({ id: t.id, title: cleanTitle(t.title), artist: t.artist.name }));
+      .map((t) => ({ id: t.id, title: cleanTitle(t.title), artist: t.artist.name, artists: allArtists(t) }));
     if (list.length) similarCache.set(artist.id, list);
     return list;
   }
@@ -147,7 +150,7 @@ export function createMusic() {
   /** Самые популярные треки артиста по его id в Deezer. */
   async function artistTracks({ id, name }) {
     const { data = [] } = await deezer(`/artist/${id}/top?limit=50`);
-    return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name }));
+    return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name) }));
   }
 
   return { findArtists, artistTracks, preview, similar, sameArtist: sameArtistTracks, previewById };

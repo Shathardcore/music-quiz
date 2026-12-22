@@ -5,7 +5,7 @@ import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
-import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, saveTrack } from './spotify.js';
+import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
@@ -167,6 +167,29 @@ async function refreshPhoto() {
   else {
     app.querySelector('[data-me]')?.replaceWith(meButton());
     app.querySelector('.cats')?.toggleAttribute('hidden', true);
+  }
+}
+
+/** Раньше у треков сохранялся только первый исполнитель. Такой список один раз собираем заново. */
+async function addArtists() {
+  const old = (list) => list?.length > 0 && !list.some((t) => t.artists);
+  try {
+    if (old(likes)) {
+      const fresh = await refetchLikes(CLIENT_ID);
+      if (!likes || !fresh.length) return;
+      likes = fresh;
+      store.set('likes', likes);
+    } else if (!likes && old(visitor?.tracks)) {
+      const before = visitor;
+      const music = createMusic();
+      const lists = await Promise.all(before.artists.map((a) => music.artistTracks(a)));
+      if (visitor !== before || !lists.flat().length) return;
+      visitor = { ...before, tracks: lists.flat() };
+      store.set('guest', visitor);
+    } else return;
+    if (link) introduce();
+  } catch (e) {
+    console.warn('artists', e); // останется прежний список, попробуем при следующем запуске
   }
 }
 
@@ -582,9 +605,10 @@ function lobby(fresh) {
 }
 
 // Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
-const recordName = (mode) => (!isHard() ? mode : mode === 'liked' ? 'hard' : `${mode}-hard`); // hard: ключ прежнего режима
+// Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
+const recordName = (mode) => (isHard() ? `${mode}-hard` : mode);
 const recordKey = (mode) => `${recordName(mode)}:${state.settings.rounds}:${state.settings.seconds}`;
-const record = (mode) => store.get('records')?.[recordKey(mode)] ?? 0;
+const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 
 /** Имя в одну строку (длинное обрезается многоточием), под ним подробности через запятую. */
 function nameLines(p, ...details) {
@@ -646,7 +670,7 @@ function scoreCard() {
   return el('div.scorecard',
     el('div', el('span', t('points')), el('b.big', String(me.score)), me.gained ? el('small.up', `+${me.gained}`) : null),
     el('dl',
-      el('div', el('dt', t('multiplier')), el('dd', el('span.times', { 'data-x': me.next }, `×${me.next}`))),
+      el('div', el('dt', t('multiplier')), el('dd', el('span.times', { 'data-x': me.next }, times(me.next)))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
       el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
@@ -665,12 +689,12 @@ function board(full) {
       const { stats } = p;
       const row = el('tr',
         el('td.place', String(p.place), moveMark(stats.move)),
-        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', nameLines(p, !full && playerNote(p)), full && el('small.narrow', summary(stats))))),
+        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
         el('td', `${stats.right}/${stats.total}`),
-        el('td', full ? String(stats.best) : el('span.times', { 'data-x': p.next }, `×${p.next}`)),
+        el('td', full ? String(stats.best) : el('span.times', { 'data-x': p.next }, times(p.next))),
         full && el('td', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
         full && el('td.rounds', markRow(stats.marks)),
-        el('td.score', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} × ${p.multiplier}` : `+${p.gained}`) : null));
+        el('td.score', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
       if (p.id === state.me) row.classList.add('me');
       if (full && p.place === 1 && p.score) row.classList.add('first');
       if (!p.online) row.classList.add('off');
@@ -678,6 +702,9 @@ function board(full) {
       return row;
     })));
 }
+
+const credits = (track) => track.artists ?? track.artist;
+const times = (x) => `×${number(x, x % 1 ? 1 : 0)}`;
 
 const likedNow = new Set(); // что лайкнуто из игры, пока открыта страница
 
@@ -696,7 +723,7 @@ function likeButton(track) {
     try {
       const id = await saveTrack(CLIENT_ID, track);
       likedNow.add(key);
-      likes.push({ title: track.title, artist: track.artist, isrc: track.isrc, id });
+      likes.push({ title: track.title, artist: track.artist, artists: credits(track), isrc: track.isrc, id });
       store.set('likes', likes);
       introduce();
       show(t('inYourLikes'), true);
@@ -708,7 +735,7 @@ function likeButton(track) {
   return b;
 }
 
-const trackLines = (t) => el('div.track', el('b', t.title), el('span', t.artist));
+const trackLines = (t) => el('div.track', el('b', t.title), el('span', credits(t)));
 
 function gameScreen(discNode, under, main) {
   const stage = el('section.stage', el('div.deck', discNode, under), el('div.main', main), el('div.boardbox', { 'data-board': '' }, standings()));
@@ -728,7 +755,7 @@ function verdict() {
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
   if (r.bluff) return gained ? t('bluffWorked', { n: gained }) : t('bluffFailed');
   if (r.mine === null) return t('timeUp');
-  return r.correct.includes(r.mine) ? (multiplier > 1 ? `${t('right')} ${base} × ${multiplier} = ${gained}` : `${t('right')} +${gained}`) : t('miss');
+  return r.correct.includes(r.mine) ? (multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`) : t('miss');
 }
 
 function originText({ kind, names, fans, artist }) {
@@ -747,7 +774,7 @@ function answerButton(o, i) {
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el(player ? 'button.answer.person' : 'button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
     player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
-    el('span.text', el('b', o.title), o.artist && el('span', o.artist)),
+    el('span.text', el('b', o.title), o.artist && el('span', credits(o))),
     el('span.picks'));
 }
 
@@ -829,7 +856,7 @@ function soloFinal() {
   const [{ score, stats }] = state.players;
   const { mode } = state.settings;
   const best = record(mode);
-  if (score > best) store.set('records', { ...store.get('records'), [recordKey(mode)]: score });
+  if (score > best) store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
   const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
     : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
   const fact = (name, value) => el('div', el('dt', name), el('dd', value));
@@ -869,7 +896,8 @@ async function boot() {
   if (query.has('code') || query.has('error')) await callback();
   else {
     home();
-    refreshPhoto();
+    await refreshPhoto(); // по очереди, чтобы не обновлять ключ Spotify дважды сразу
+    addArtists();
   }
 }
 

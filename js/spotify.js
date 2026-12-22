@@ -112,7 +112,7 @@ export function toTracks(items) {
   return (items ?? []).flatMap(({ track }) => {
     const artist = track?.artists?.[0]?.name;
     if (!track?.name || !artist || track.is_local) return [];
-    return [{ title: track.name, artist, isrc: track.external_ids?.isrc, id: track.id }];
+    return [{ title: track.name, artist, artists: track.artists.map((a) => a.name).join(', '), isrc: track.external_ids?.isrc, id: track.id }];
   });
 }
 
@@ -136,6 +136,9 @@ export async function fetchPhoto(clientId) {
   const bySize = [...images].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
   return (bySize.find((i) => i.width >= 100) ?? bySize.at(-1))?.url ?? null;
 }
+
+/** Лайки заново, без нового входа. */
+export const refetchLikes = async (clientId) => fetchLikes(await freshToken(clientId));
 
 /** Лайки игрока. Если их больше тысячи, берёт случайные страницы со всей медиатеки. */
 export async function fetchLikes(token, onProgress = () => {}) {

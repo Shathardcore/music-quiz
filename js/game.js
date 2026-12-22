@@ -10,7 +10,7 @@ const MAX_LIKES = 5000;
 const MIN_TRACKS = 4;
 const MIN_OWNERS = 3; // вдвоём «Чей лайк» решается без музыки
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
-const MAX_MULTIPLIER = 3;
+const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const COLORS = 8;
 
 const randomInt = (n) => Math.floor(Math.random() * n);
@@ -24,6 +24,8 @@ export function shuffle(list) {
   return a;
 }
 
+const multiplier = (streak) => MULTIPLIERS[Math.min(streak, MULTIPLIERS.length) - 1] ?? 1;
+
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
 export function sanitizeLikes(raw) {
@@ -33,7 +35,7 @@ export function sanitizeLikes(raw) {
     if (t.title && t.artist) {
       const isrc = /^[A-Z0-9]{12}$/.test(item.isrc) ? item.isrc : null;
       const id = /^[A-Za-z0-9]{22}$/.test(item.id) ? item.id : null;
-      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, isrc, id });
+      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id });
     }
   }
   return seen;
@@ -273,11 +275,11 @@ export class Room {
   /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
   async hardOptions(track, spare) {
     const own = await this.music.sameArtist(track).catch(() => []);
-    // Название берём из того же списка, что и неверные варианты, чтобы его не выдавало другое написание.
-    const title = own.find((t) => norm(t.title) === norm(track.title))?.title ?? track.title;
+    // Подпись берём из того же списка, что и неверные варианты, чтобы ответ не выдавало другое написание.
+    const same = own.find((t) => norm(t.title) === norm(track.title));
     let options = this.lookalikes(track, shuffle(own));
     if (options.length < 3) options = this.lookalikes(track, [...options, ...shuffle(await spare())]);
-    return { answer: { ...track, title }, options };
+    return { answer: { ...track, title: same?.title ?? track.title, artists: same?.artists ?? track.artists }, options };
   }
 
   lookalikes(answer, candidates) {
@@ -339,15 +341,15 @@ export class Room {
 
   trackRound(answer, wrong, media, origin) {
     const options = shuffle([answer, ...wrong]);
-    const shown = options.map((o) => ({ title: o.title, artist: o.artist }));
+    const shown = options.map((o) => ({ title: o.title, artist: o.artist, artists: o.artists ?? null }));
     return this.makeRound(answer, shown, [options.indexOf(answer)], media, origin);
   }
 
   /** bluffers: кому ответ известен заранее (владельцы лайка), они получают очки за чужие ошибки. */
   makeRound(answer, options, correct, media, origin, bluffers = []) {
-    const { title, artist, id = null } = answer;
+    const { title, artist, artists = null, id = null } = answer;
     return {
-      answer: { key: answer.key ?? trackKey(answer), title, artist, cover: media.cover, id: origin.kind === 'similar' ? null : id, isrc: answer.isrc ?? media.isrc ?? null },
+      answer: { key: answer.key ?? trackKey(answer), title, artist, artists, cover: media.cover, id: origin.kind === 'similar' ? null : id, isrc: answer.isrc ?? media.isrc ?? null },
       audio: media.audio,
       options,
       correct,
@@ -446,8 +448,8 @@ export class Room {
     const s = p.stats;
     if (!bluffer) s.streak = a?.right ? s.streak + 1 : 0;
     p.base = bluffer ? bluff : (a?.points ?? 0);
-    p.multiplier = bluffer ? 1 : Math.min(MAX_MULTIPLIER, Math.max(1, s.streak));
-    p.gained = p.base * p.multiplier;
+    p.multiplier = bluffer ? 1 : multiplier(s.streak);
+    p.gained = Math.round(p.base * p.multiplier);
     p.score += p.gained;
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(bluffer ? 'own' : a?.right ? 'right' : a ? 'wrong' : 'none');
@@ -470,7 +472,7 @@ export class Room {
     const r = this.round;
     const open = this.phase === 'reveal';
     const places = this.places();
-    const shown = ({ key, title, artist, cover, id, isrc }) => ({ title, artist, cover, id, isrc, liked: p.likes.has(key) });
+    const shown = ({ key, title, artist, artists, cover, id, isrc }) => ({ title, artist, artists, cover, id, isrc, liked: p.likes.has(key) });
     return {
       type: 'state',
       code: this.code,
@@ -497,7 +499,7 @@ export class Room {
         gained: open ? (q.gained ?? 0) : null,
         base: open ? (q.base ?? 0) : null,
         multiplier: open ? (q.multiplier ?? 1) : null,
-        next: Math.min(MAX_MULTIPLIER, q.stats.streak + 1), // множитель следующего верного ответа
+        next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
         stats: {
           right: q.stats.right,
