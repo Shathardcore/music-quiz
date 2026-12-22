@@ -18,7 +18,7 @@ const fakeMusic = {
 
 /** Комната с игроками без сети. Сообщения копируются, как при настоящей передаче. */
 async function setup(t, music = fakeMusic, options = {}) {
-  const room = new Room('TESTS', music, { loadMs: 300, revealMs: 30, ...options });
+  const room = new Room('TESTS', music, { loadMs: 300, revealMs: 30, graceMs: 0, ...options });
   t.after(() => room.close());
   const client = async (id, code, onState = () => {}) => {
     const c = { all: [], waiters: new Set() };
@@ -567,4 +567,18 @@ test('дуэль: без связи прощаются три раунда, по
   const lives = (n) => a.until((m) => m.phase === 'reveal' && m.n === n).then((m) => m.players.find((p) => p.name === 'boris').hearts);
   assert.equal(await lives(3), 7);
   assert.equal(await lives(4), 6);
+});
+
+test('раунд ждёт игрока, который обновляет страницу, но недолго', async (t) => {
+  const { client } = await setup(t, fakeMusic, { graceMs: 200, revealMs: 5000 });
+  const a = await client('anna');
+  const b = await client('boris');
+  a.send({ type: 'likes', tracks: tracks('A', 10) });
+  a.send({ type: 'start' });
+  await b.until((m) => m.phase === 'play');
+  b.leave();
+  a.send({ type: 'answer', n: 1, choice: 0 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(a.last.phase, 'play');
+  await a.until((m) => m.phase === 'reveal');
 });

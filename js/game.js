@@ -70,8 +70,8 @@ const catalogOf = (pool) => [...pool.values()].map(({ title, artist, artists }) 
 const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
 
 export class Room {
-  constructor(code, music, { loadMs = 6000, revealMs = 8000, backMs = 20_000, solo = false, save = () => {} } = {}) {
-    Object.assign(this, { code, music, loadMs, revealMs, backMs, solo, save });
+  constructor(code, music, { loadMs = 6000, revealMs = 8000, backMs = 20_000, graceMs = 6000, solo = false, save = () => {} } = {}) {
+    Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
     this.players = new Map();
     this.hostId = null;
     this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20 };
@@ -144,6 +144,7 @@ export class Room {
       this.players.set(id, p);
     }
     p.send = send;
+    p.goneAt = 0;
     this.sendCatalog(p);
     this.pickHost();
     this.broadcast();
@@ -159,6 +160,8 @@ export class Room {
     const p = this.players.get(id);
     if (!p || p.send !== send) return;
     p.send = null;
+    p.goneAt = Date.now();
+    if (this.phase === 'play') setTimeout(() => this.checkAnswers(), this.graceMs + 20);
     if (this.phase === 'lobby') this.players.delete(id);
     this.pickHost();
     this.checkReady();
@@ -540,8 +543,9 @@ export class Room {
 
   checkAnswers() {
     if (this.phase !== 'play') return;
-    const online = this.online().filter((p) => this.active(p));
-    if (online.length && online.every((p) => this.round.answers.has(p.id))) this.reveal();
+    // Только что пропавший мог просто обновить страницу, раунд немного ждёт и его.
+    const expected = [...this.players.values()].filter((p) => this.active(p) && (p.send || Date.now() - p.goneAt < this.graceMs));
+    if (this.online().length && expected.every((p) => this.round.answers.has(p.id))) this.reveal();
   }
 
   reveal() {
