@@ -239,7 +239,7 @@ function intro(...content) {
   clearInterval(ticker);
   app.replaceChildren(el('section.home',
     el('div.stack',
-      el('div', el('h1', 'Чей лайк?'), el('p.lead', 'Музыкальная викторина по вашим любимым трекам. Кто быстрее узнал трек, тот и забрал очки.')),
+      el('div', el('h1', 'Guezus'), el('p.lead', 'Музыкальная викторина по вашим любимым трекам. Кто быстрее узнал трек, тот и забрал очки.')),
       content),
     el('div.still', { 'aria-hidden': 'true' }, disc(el('span.big', '33')), cassette())));
 }
@@ -456,7 +456,7 @@ function cassette() {
     <rect x="2" y="2" width="396" height="248" rx="16" fill="url(#shell)"/><rect x="3" y="3" width="394" height="246" rx="15" fill="none" stroke="#a9bf8a" stroke-opacity=".5"/>
     <rect x="26" y="22" width="348" height="164" rx="8" fill="url(#label)"/>
     <g stroke="#6d6430" stroke-opacity=".6"><path d="M66 58H352M66 82H352"/></g>
-    <text x="38" y="60" class="side">A</text><text x="76" y="54" class="hand">Чей лайк?</text><text x="76" y="79" class="hand small">для своих</text>
+    <text x="38" y="60" class="side">A</text><text x="76" y="54" class="hand">Guezus</text><text x="76" y="79" class="hand small">для своих</text>
     <rect x="26" y="150" width="348" height="16" fill="#5c7a4b"/>
     <rect x="92" y="94" width="216" height="62" rx="31" fill="#1c2717"/><rect x="164" y="106" width="72" height="38" rx="4" fill="#3a2f20"/>
     <g class="reel" style="transform-origin:128px 125px"><circle cx="128" cy="125" r="21" fill="#e8dfb8"/><path d="M128 110v7M128 133v7M115 117.500l6 3.500M135 129l6 3.500M115 132.500l6-3.500M135 121l6-3.500" stroke="#1c2717" stroke-width="5"/><circle cx="128" cy="125" r="21" fill="none" stroke="#1c2717" stroke-width="3"/></g>
@@ -470,7 +470,7 @@ function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    inGame ? counter(n, state.settings.rounds) : el('span.brand', 'Чей лайк?'),
+    inGame ? counter(n, state.settings.rounds) : el('span.brand', 'Guezus'),
     inGame && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
     inGame && el('span.modename', MODES[state.settings.mode][0]),
     canSetVolume && el('div.volume', el('span', { 'aria-hidden': 'true' }, 'Громкость'), volumeKnob(audio.volume, (v) => {
@@ -495,7 +495,7 @@ function render() {
 async function copyInvite() {
   const url = `${location.origin}${location.pathname}#${state.code}`;
   if (matchMedia('(pointer: coarse)').matches && navigator.share) {
-    navigator.share({ title: 'Чей лайк?', text: 'Заходи в музыкальную викторину', url }).catch(() => {}); // игрок закрыл меню
+    navigator.share({ title: 'Guezus', text: 'Заходи в музыкальную викторину', url }).catch(() => {}); // игрок закрыл меню
     return;
   }
   try {
