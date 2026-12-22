@@ -174,11 +174,11 @@ const FEW_LIKES = 100; // если лайков меньше, частые тр�
 const KINDS = ['likes', 'heard', 'albums', 'playlists'];
 /** Музыка игрока по сервисам и видам. */
 const library = () => ({ youtube: tube ?? {}, spotify: likes ? { likes, ...extra } : {} });
-/** Включён ли вид. Раньше тумблеры были общими для обоих сервисов, такой выбор сохраняется. */
+/** Включён ли вид музыки у сервиса. */
 function isUsed(service, kind) {
   const chosen = store.get('sources');
   const { youtube: y, spotify: s } = library();
-  return chosen?.[service]?.[kind] ?? chosen?.[kind] ?? (kind !== 'heard' || (y.likes?.length ?? 0) + (s.likes?.length ?? 0) < FEW_LIKES);
+  return chosen?.[service]?.[kind] ?? (kind !== 'heard' || (y.likes?.length ?? 0) + (s.likes?.length ?? 0) < FEW_LIKES);
 }
 /** При повторе в игре остаётся последний трек: лайк важнее, а у Spotify есть точный код записи. */
 const myTracks = () => {
