@@ -722,7 +722,8 @@ export class Room {
   }
 
   broadcast() {
+    if (this.closed) return; // при закрытии все «уходят»: ведущему это не показываем и не сохраняем
     for (const p of this.online()) p.send(this.view(p));
-    if (!this.closed) this.save('room', this.snapshot()); // при закрытии страницы все «уходят», это сохранять нельзя
+    this.save('room', this.snapshot());
   }
 }

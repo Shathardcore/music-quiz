@@ -582,3 +582,17 @@ test('раунд ждёт игрока, который обновляет стр
   assert.equal(a.last.phase, 'play');
   await a.until((m) => m.phase === 'reveal');
 });
+
+test('после выхода ведущего уход гостей не возвращает его в игру', async (t) => {
+  const saved = [];
+  const room = new Room('TESTS', fakeMusic, { save: (part) => saved.push(part) });
+  t.after(() => room.close());
+  const got = [];
+  const bye = () => {};
+  room.join({ id: 'anna', name: 'anna', send: (m) => got.push(m) });
+  room.join({ id: 'boris', name: 'boris', send: bye });
+  room.close();
+  const before = [got.length, saved.length];
+  room.leave('boris', bye);
+  assert.deepEqual([got.length, saved.length], before);
+});
