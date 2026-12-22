@@ -121,10 +121,11 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 
 /* Шапка */
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px 28px; min-height: 66px; }
+.brand, .logo { padding: 0; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand .mark { width: 46px; height: 46px; filter: drop-shadow(0 2px 3px #0b1209b3); }
 .brand .wordmark { width: 128px; }
-.logo { display: block; }
+.logo { display: block; width: 100%; max-width: 460px; }
 .logo .wordmark { display: block; width: min(100%, 460px); filter: drop-shadow(0 5px 7px #0b120980); }
 .letter { display: block; width: 1.5em; margin-right: -.06em; }
 .counter { display: flex; align-items: center; gap: 10px; font-weight: 600; white-space: nowrap; }
@@ -147,6 +148,11 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
   box-shadow: 0 0 0 1px var(--night), 0 5px 9px #0b1209cc; }
 .dial::before { content: ''; position: absolute; inset: 20%; border-radius: 50%; background: conic-gradient(from 40deg, #cdd6b4, #8c9b75, #dfe6c9, #8c9b75, #cdd6b4, #93a27c, #cdd6b4); }
 .dial::after { content: ''; position: absolute; left: 50%; top: 2px; width: 4px; height: 13px; margin-left: -2px; border-radius: 2px; background: #c9472c; }
+
+/* Вопрос перед выходом */
+dialog { border: 0; margin: auto; width: min(400px, calc(100% - 36px)); }
+dialog::backdrop { background: #0b1209b3; }
+dialog .btn { flex: 1 1 130px; }
 
 /* Комната */
 .invite { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }

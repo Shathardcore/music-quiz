@@ -41,6 +41,13 @@ function drawing(spec, svg, label) {
   return node;
 }
 
+/** Логотип: на любом экране ведёт на главную. */
+function logoButton(spec, svg) {
+  const node = el(spec, { type: 'button', 'aria-label': `Guezus, ${t('toHome').toLowerCase()}`, onclick: goHome });
+  node.innerHTML = svg;
+  return node;
+}
+
 let toastTimer;
 function toast(text) {
   toastBox.textContent = text;
@@ -227,6 +234,7 @@ function keepAwake() {
 document.addEventListener('visibilitychange', keepAwake);
 
 function leave(text) {
+  document.querySelector('dialog')?.remove();
   link?.close();
   link = null;
   state = null;
@@ -236,6 +244,26 @@ function leave(text) {
   drawn = null;
   home();
   if (text) toast(text);
+}
+
+/** Из комнаты с друзьями случайный клик не выводит: у ведущего она закрылась бы для всех. */
+function goHome() {
+  if (!state || state.solo) {
+    if (link) leave();
+    else home();
+    return;
+  }
+  const box = el('dialog.panel', { 'aria-labelledby': 'ask', onclose: () => box.remove() },
+    el('h2', { id: 'ask' }, t('leaveRoom')),
+    state.isHost && el('p', t('leaveHost')),
+    el('div.row',
+      el('button.btn', { type: 'button', autofocus: true, onclick: () => box.close() }, t('stay')),
+      el('button.btn.quiet', { type: 'button', onclick: () => {
+        if (state?.isHost) setHash(''); // закрытая комната не должна остаться в поле кода
+        leave();
+      } }, t('exit'))));
+  document.body.append(box);
+  box.showModal();
 }
 
 addEventListener('pagehide', () => link?.close());
@@ -271,7 +299,7 @@ function intro(...content) {
   clearInterval(ticker);
   app.replaceChildren(el('header.bar.top', langSwitch()), el('section.home',
     el('div.stack',
-      el('div', el('h1', drawing('span.logo', wordmark(true), 'Guezus')), el('p.lead', t('lead'))),
+      el('div', el('h1', logoButton('button.logo', wordmark(true))), el('p.lead', t('lead'))),
       content),
     el('div.still', { 'aria-hidden': 'true' }, disc(drawing('span.big', letterG())), cassette())));
 }
@@ -430,11 +458,9 @@ function home() {
     loginScreen();
     return;
   }
-  redraw = () => {
-    const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка не стирает имя
-    if (typed) store.set('name', typed);
-    home();
-  };
+  redraw = home;
+  const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка и логотип не стирают имя
+  if (typed) store.set('name', typed);
   const invited = invitedTo();
   const newcomer = visitor && myCat() === null;
   const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
@@ -508,7 +534,7 @@ function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    inGame ? counter(n, state.settings.rounds) : drawing('span.brand', mark() + wordmark(), 'Guezus'),
+    inGame ? counter(n, state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
     inGame && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
     inGame && el('span.modename', modeName()),
     state.phase === 'lobby' && langSwitch(),
