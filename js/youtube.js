@@ -3,14 +3,17 @@
 
 import { t } from './i18n.js';
 import { norm } from './music.js';
+import { shuffle } from './spotify.js';
 
 const API = 'https://www.googleapis.com/youtube/v3';
 const SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
 const MAX_PAGES = 20; // до 1000 треков, как у Spotify
+const MAX_PLAYLISTS = 10;
+const MAX_EXTRA = 300; // треков из плейлистов
 const KEEP = 30 * 24 * 3600 * 1000; // правила YouTube разрешают хранить данные игрока не дольше 30 дней
 const PENDING = 'youtube-login';
 const SESSION = 'youtube-session';
-const LIKES = 'youtube';
+const MUSIC = 'youtube';
 
 export class YoutubeError extends Error {}
 
@@ -48,22 +51,24 @@ export function finishLogin(hash) {
   return { returnTo, token };
 }
 
-/** Сохранённые лайки или null. Просроченные удаляются. */
-export function savedLikes() {
-  const saved = read(LIKES);
-  if (saved?.tracks && Date.now() - saved.at < KEEP) return saved.tracks;
-  localStorage.removeItem(LIKES);
+/** Сохранённая музыка {likes, playlists} или null. Просроченная удаляется. */
+export function savedMusic() {
+  const saved = read(MUSIC);
+  if (saved && Date.now() - saved.at < KEEP) return { likes: saved.likes ?? saved.tracks ?? [], playlists: saved.playlists ?? [] };
+  localStorage.removeItem(MUSIC);
   return null;
 }
-export const saveLikes = (tracks) => localStorage.setItem(LIKES, JSON.stringify({ tracks, at: Date.now() }));
+export const saveMusic = (music) => localStorage.setItem(MUSIC, JSON.stringify({ ...music, at: Date.now() }));
 
-/** Удаляет лайки из браузера и отзывает доступ, пока токен ещё действует. */
+/** Удаляет музыку из браузера и отзывает доступ, пока токен ещё действует. */
 export function forget() {
   const token = read(SESSION);
-  for (const key of [LIKES, SESSION]) localStorage.removeItem(key);
+  for (const key of [MUSIC, SESSION]) localStorage.removeItem(key);
   if (!token) return;
   fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', mode: 'no-cors', body: new URLSearchParams({ token }) }).catch(() => {});
 }
+
+const isMusic = (video) => video.snippet?.categoryId === '10'; // раздел «Музыка»
 
 async function api(token, path, params) {
   const res = await fetch(`${API}/${path}?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
@@ -87,7 +92,7 @@ async function pages(token, path, params, onPage) {
 }
 
 /** Лайки YouTube Music. Плейлист LM в документации не описан, поэтому запасной путь: все лайки YouTube из раздела «Музыка». */
-export async function fetchLikes(token, onProgress = () => {}) {
+async function fetchLikes(token, onProgress) {
   let tracks = [];
   const add = (items) => {
     tracks.push(...toTracks(items));
@@ -100,9 +105,29 @@ export async function fetchLikes(token, onProgress = () => {}) {
   }
   if (!tracks.length) {
     tracks = [];
-    await pages(token, 'videos', { myRating: 'like' }, (items) => add(items.filter((i) => i.snippet?.categoryId === '10')));
+    await pages(token, 'videos', { myRating: 'like' }, (items) => add(items.filter(isMusic)));
   }
   return tracks;
+}
+
+/** Музыка из собственных плейлистов игрока. Раздел видео плейлист не сообщает, поэтому сами видео запрашиваются отдельно. */
+async function fetchPlaylists(token) {
+  const { items = [] } = await api(token, 'playlists', { part: 'id', mine: true, maxResults: 50 });
+  const ids = new Set();
+  await Promise.all(shuffle(items).slice(0, MAX_PLAYLISTS).map(async ({ id }) => {
+    const list = await api(token, 'playlistItems', { part: 'contentDetails', playlistId: id, maxResults: 50 }).catch(() => null);
+    for (const i of list?.items ?? []) ids.add(i.contentDetails?.videoId);
+  }));
+  const chosen = shuffle([...ids].filter(Boolean)).slice(0, MAX_EXTRA);
+  const packs = Array.from({ length: Math.ceil(chosen.length / 50) }, (_, i) => chosen.slice(i * 50, i * 50 + 50));
+  const videos = await Promise.all(packs.map((pack) => api(token, 'videos', { part: 'snippet', id: pack.join(), maxResults: 50 }).catch(() => null)));
+  return toTracks(videos.flatMap((v) => v?.items ?? []).filter(isMusic));
+}
+
+/** {likes, playlists}. Историю прослушиваний и сохранённые альбомы YouTube приложениям не отдаёт. */
+export async function fetchMusic(token, onProgress = () => {}) {
+  const likes = await fetchLikes(token, onProgress);
+  return { likes, playlists: await fetchPlaylists(token).catch(() => []) };
 }
 
 const JUNK = /\s*[([](?=[^)\]]*(?:official|video|audio|lyric|visuali[sz]er|\bm\/?v\b|\bh[dq]\b|\b4k\b|клип|кліп|премьера|прем'єра|відео|видео|аудио|аудіо|текст))[^)\]]*[)\]]/gi;

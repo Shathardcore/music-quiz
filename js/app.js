@@ -6,7 +6,7 @@ import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
 import { prepareSearch, searchTracks } from './search.js';
-import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
+import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
@@ -161,16 +161,33 @@ let link = null; // {send, close}
 let state = null;
 let catalog = []; // режим «По памяти»: треки для подсказок
 let likes = hasSession() ? store.get('likes') : null; // null: не вошёл через Spotify
-let tube = youtube.savedLikes(); // лайки YouTube Music, null: не вошёл через Google
+let extra = likes ? store.get('extra') : null; // {heard, albums, playlists} из Spotify, null: вход был до их появления
+let tube = youtube.savedMusic(); // {likes, playlists} из YouTube Music, null: не вошёл через Google
 const member = () => Boolean(likes || tube);
 let visitor = member() ? null : store.get('guest'); // гость без входа: {artists: [{id, name, picture}], tracks}
 let photo = likes ? store.get('photo') : null; // фото профиля Spotify
 
 const myCat = () => store.get('cat');
 const myAvatar = () => photo ?? myCat();
+const FEW_LIKES = 100; // если лайков меньше, частые треки включены сразу
+
+/** Музыка игрока по видам. При повторе остаётся последний трек: лайк важнее, у Spotify есть точный код записи. */
+const library = () => ({
+  playlists: [...(tube?.playlists ?? []), ...(extra?.playlists ?? [])],
+  albums: extra?.albums ?? [],
+  heard: extra?.heard ?? [],
+  likes: [...(tube?.likes ?? []), ...(likes ?? [])],
+});
+const isUsed = (kind, music) => store.get('sources')?.[kind] ?? (kind !== 'heard' || music.likes.length < FEW_LIKES);
+const myTracks = () => {
+  const music = library();
+  return Object.keys(music).filter((kind) => isUsed(kind, music))
+    .flatMap((kind) => (kind === 'likes' ? music.likes : music[kind].map((track) => ({ ...track, saved: true }))));
+};
+
 const introduce = () => send({
   type: 'likes',
-  tracks: member() ? [...(tube ?? []), ...(likes ?? [])] : visitor.tracks, // при повторе остаётся трек Spotify: у него точный код записи
+  tracks: member() ? myTracks() : visitor.tracks,
   guest: !member(),
   artists: member() ? [] : visitor.artists.map((a) => a.name),
   avatar: myAvatar(),
@@ -348,7 +365,7 @@ function startYoutube() {
   }
 }
 
-/** Правила YouTube: лайки видит только сам игрок, если он явно не разрешил показать их другим. */
+/** Правила YouTube: музыку видит только сам игрок, если он явно не разрешил показать их другим. */
 function youtubeConsent() {
   redraw = youtubeConsent;
   const link = (href, text) => el('a.link', { href, target: '_blank', rel: 'noopener' }, text);
@@ -475,7 +492,7 @@ function installHint() {
   const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !isApple) });
   if (box.hidden) return box;
   const steps = el('p.notice', { hidden: true }, t('installSteps'));
-  box.append(el('button.link', { type: 'button', onclick: async () => {
+  box.append(el('button.btn.quiet.small', { type: 'button', onclick: async () => {
     if (!installEvent) {
       steps.hidden = !steps.hidden;
       return;
@@ -508,18 +525,21 @@ async function callback(fromGoogle) {
   intro(progress);
   try {
     if (fromGoogle) {
-      const tracks = await youtube.fetchLikes(token, count);
-      if (!tracks.length) {
+      const music = await youtube.fetchMusic(token, count);
+      if (!music.likes.length && !music.playlists.length) {
         youtube.forget();
         tube = null;
         failed(t('youtubeEmpty'));
         return;
       }
-      tube = tracks;
-      youtube.saveLikes(tracks);
+      tube = music;
+      youtube.saveMusic(music);
     } else {
-      likes = await fetchLikes(token, count);
+      const liked = await fetchLikes(token, count);
+      extra = await fetchExtras(token);
+      likes = liked;
       store.set('likes', likes);
+      store.set('extra', extra);
     }
     visitor = null;
     home();
@@ -527,6 +547,18 @@ async function callback(fromGoogle) {
   } catch (e) {
     failed(e instanceof SpotifyError || e instanceof youtube.YoutubeError ? e.message : t('likesFailed'));
   }
+}
+
+/** Какую музыку игрок берёт в игру. Пустых видов не показываем. */
+function sourceSwitches() {
+  const music = library();
+  const kinds = ['likes', 'heard', 'albums', 'playlists'].filter((kind) => music[kind].length);
+  if (kinds.length < 2) return false;
+  return el('div.sources', { role: 'group', 'aria-label': t('sources') }, kinds.map((kind) => el('button.source', { type: 'button', role: 'switch', 'data-source': kind, 'aria-checked': String(isUsed(kind, music)), onclick: (e) => {
+    const on = !isUsed(kind, library());
+    store.set('sources', { ...store.get('sources'), [kind]: on });
+    e.currentTarget.setAttribute('aria-checked', String(on));
+  } }, el('span', t(`${kind}Source`)), el('span.num', music[kind].length))));
 }
 
 function home() {
@@ -562,9 +594,10 @@ function home() {
   const joinRow = el('div.row', el('label.field', t('roomCode'), code), join);
   const leaveSpotify = () => {
     likes = null;
+    extra = null;
     photo = null;
     try {
-      for (const key of ['likes', 'guest', 'photo']) localStorage.removeItem(key);
+      for (const key of ['likes', 'extra', 'guest', 'photo']) localStorage.removeItem(key);
       forgetSession();
     } catch { /* приватный режим */ }
     home();
@@ -574,18 +607,20 @@ function home() {
     youtube.forget();
     home();
   };
-  const button = (text, onclick) => el('button.link', { type: 'button', onclick }, text);
-  const addYoutube = GOOGLE_CLIENT_ID && !tube && button(t('youtubeLogin'), youtubeConsent);
-  const source = (text, refresh, logout) => el('div.row', el('span', text), button(t('refresh'), refresh), button(t('logout'), logout));
+  const key = (text, onclick) => el('button.btn.quiet.small', { type: 'button', onclick }, text);
+  const service = (title, about, ...keys) => el('div.service', el('span', el('b', title), about && el('small', about)), el('div.keys', keys));
+  const amount = (...lists) => t('tracks', { n: lists.flat().length });
   intro(
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
-    visitor && el('div.row',
-      el('span', visitor.artists.map((a) => a.name).join(', ')),
-      button(t('edit'), () => guestScreen())),
-    likes && source(t('fromSpotify', { n: likes.length }), startLogin, leaveSpotify),
-    tube && source(t('fromYoutube', { n: tube.length }), startYoutube, leaveYoutube),
-    (!likes || addYoutube) && el('div.row', !likes && button(t('spotifyLogin'), startLogin), addYoutube),
-    installHint());
+    el('section.musicbox', { 'aria-label': t('sources') },
+      visitor && service(t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
+      likes ? service('Spotify', amount(likes, ...Object.values(extra ?? {})), key(t('refresh'), startLogin), key(t('logout'), leaveSpotify))
+        : service('Spotify', null, key(t('connect'), startLogin)),
+      likes && !extra && key(t('moreMusic'), startLogin),
+      tube ? service('YouTube Music', amount(tube.likes, tube.playlists), key(t('refresh'), youtubeConsent), key(t('logout'), leaveYoutube))
+        : GOOGLE_CLIENT_ID && service('YouTube Music', null, key(t('connect'), youtubeConsent)),
+      member() && sourceSwitches(),
+      installHint()));
 }
 
 /** Механический счётчик, как на кассетной деке. */
@@ -920,16 +955,16 @@ function duelText() {
   return gone.length ? t('knockedOut', { names: gone.join(', ') }) : '';
 }
 
-function originText({ kind, names, fans, artist }) {
+function originText({ kind, names, savers, fans, artist }) {
   if (state.solo) return kind === 'similar' ? t('similarTo', { artist }) : '';
-  if (kind === 'similar') return t('similarFrom', { artist, names: [...names, ...fans].join(', ') });
-  return [names.length && t('inLikes', { names: names.join(', ') }), fans.length && t('fanOf', { names: fans.join(', ') })].filter(Boolean).join('. ');
+  if (kind === 'similar') return t('similarFrom', { artist, names: [...names, ...savers, ...fans].join(', ') });
+  return [names.length && t('inLikes', { names: names.join(', ') }), savers.length && t('heardBy', { n: savers.length, names: savers.join(', ') }), fans.length && t('fanOf', { names: fans.join(', ') })].filter(Boolean).join('. ');
 }
 
 function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
-  if (r.bluff) return [el('p.big', t(member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
-  if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest) ? 'whoseMusic' : 'whoLiked'))];
+  if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
+  if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
   return [el('p.big', t('whatPlays'))];
 }
 

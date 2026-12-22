@@ -175,6 +175,27 @@ test('в комнату помещается восемь человек', async
   assert.equal(extra.joined, null);
 });
 
+test('музыка без лайка: лайк важнее, подпись и вопрос другие', async (t) => {
+  const [one] = tracks('a', 1);
+  const flags = (...list) => [...sanitizeLikes(list).values()].map((x) => x.saved ?? false);
+  assert.deepEqual([flags({ ...one, saved: true }), flags({ ...one, saved: true }, one), flags(one, { ...one, saved: true })], [[true], [false], [false]]);
+  const { client } = await setup(t);
+  const [a, b, c] = await Promise.all(['anna', 'boris', 'vera'].map((id) => client(id, '', answerWith(0))));
+  a.send({ type: 'likes', tracks: tracks('anna', 6).map((x) => ({ ...x, saved: true })) });
+  b.send({ type: 'likes', tracks: tracks('boris', 6) });
+  c.send({ type: 'likes', tracks: tracks('vera', 6) });
+  a.send({ type: 'settings', mode: 'whose', rounds: 10 });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'final');
+  const rounds = a.all.filter((m) => m.phase === 'reveal').map((m) => m.round);
+  assert.ok(rounds.some((r) => r.origin.savers.length) && rounds.some((r) => r.origin.names.length));
+  for (const r of rounds) {
+    const mine = r.answer.title.startsWith('anna');
+    assert.deepEqual([r.origin.savers, r.saver, r.answer.liked], [mine ? ['anna'] : [], mine, false]);
+  }
+  assert.deepEqual(a.last.players.map((p) => p.saved), [true, false, false]);
+});
+
 test('режим «Чей лайк»: варианты, блеф, таблица и кто что выбрал', async (t) => {
   const { client } = await setup(t);
   const seen = [];

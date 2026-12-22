@@ -8,7 +8,9 @@ const MAX_PAGES = 20; // до 1000 треков на игрока, чтобы н
 const PARALLEL = 3;
 const PENDING = 'spotify-login';
 const SESSION = 'spotify-session';
-const SCOPE = 'user-library-read user-library-modify';
+const SCOPE = 'user-library-read user-library-modify user-top-read user-read-recently-played playlist-read-private playlist-read-collaborative';
+const MAX_PLAYLISTS = 10; // случайных, чтобы не выбрать квоту
+const MAX_EXTRA = 300; // треков каждого вида, кроме лайков
 
 export class SpotifyError extends Error {}
 
@@ -109,7 +111,8 @@ async function api(token, path, method = 'GET') {
 }
 
 export function toTracks(items) {
-  return (items ?? []).flatMap(({ track }) => {
+  return (items ?? []).flatMap((entry) => {
+    const track = entry?.item ?? entry?.track; // в плейлистах поле называется item
     const artist = track?.artists?.[0]?.name;
     if (!track?.name || !artist || track.is_local) return [];
     return [{ title: track.name, artist, artists: track.artists.map((a) => a.name).join(', '), isrc: track.external_ids?.isrc, id: track.id }];
@@ -140,16 +143,46 @@ export async function fetchPhoto(clientId) {
 /** Лайки заново, без нового входа. */
 export const refetchLikes = async (clientId) => fetchLikes(await freshToken(clientId));
 
+export function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+/** Что игрок слушает кроме лайков. Без нового права или при сбое вид остаётся пустым, на лайки это не влияет. */
+export async function fetchExtras(token) {
+  const safe = (path) => api(token, path).catch(() => null);
+  const some = (tracks) => shuffle(tracks).slice(0, MAX_EXTRA);
+  const heard = async () => {
+    const lists = await Promise.all([
+      ...['short_term', 'medium_term', 'long_term'].map((range) => safe(`/me/top/tracks?limit=50&time_range=${range}`).then((top) => top?.items?.map((track) => ({ track })))),
+      safe('/me/player/recently-played?limit=50').then((recent) => recent?.items),
+    ]);
+    const tracks = lists.flatMap(toTracks);
+    return some([...new Map(tracks.map((x) => [x.id, x])).values()]);
+  };
+  const albums = async () => some(((await safe('/me/albums?limit=50'))?.items ?? []).flatMap(({ album }) => toTracks(album?.tracks?.items?.map((track) => ({ track })))));
+  const playlists = async () => {
+    const all = (await safe('/me/playlists?limit=50'))?.items ?? [];
+    // Подборки самого Spotify для приложений закрыты.
+    const open = shuffle(all.filter((x) => x?.id && x.owner?.id !== 'spotify')).slice(0, MAX_PLAYLISTS);
+    const lists = [];
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      while (open.length) lists.push(...toTracks((await safe(`/playlists/${open.pop().id}/items?limit=100`))?.items));
+    }));
+    return some(lists);
+  };
+  return { heard: await heard(), albums: await albums(), playlists: await playlists() };
+}
+
 /** Лайки игрока. Если их больше тысячи, берёт случайные страницы со всей медиатеки. */
 export async function fetchLikes(token, onProgress = () => {}) {
   const page = (n) => api(token, `/me/tracks?limit=${PAGE}&offset=${n * PAGE}`);
   const first = await page(0);
   const rest = Array.from({ length: Math.max(0, Math.ceil(first.total / PAGE) - 1) }, (_, i) => i + 1);
-  for (let i = rest.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [rest[i], rest[j]] = [rest[j], rest[i]];
-  }
-  const queue = rest.slice(0, MAX_PAGES - 1);
+  const queue = shuffle(rest).slice(0, MAX_PAGES - 1);
   const tracks = toTracks(first.items);
   onProgress(tracks.length);
   await Promise.all(Array.from({ length: PARALLEL }, async () => {

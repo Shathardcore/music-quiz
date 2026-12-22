@@ -48,7 +48,10 @@ export function sanitizeLikes(raw) {
     if (t.title && t.artist) {
       const isrc = /^[A-Z0-9]{12}$/.test(item.isrc) ? item.isrc : null;
       const id = /^[A-Za-z0-9]{22}$/.test(item.id) ? item.id : null;
-      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id });
+      const key = trackKey(t);
+      // saved: трек из альбома, плейлиста или истории. Если он есть и в лайках, это лайк.
+      const saved = item.saved === true && (!seen.has(key) || seen.get(key).saved === true);
+      seen.set(key, { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id, ...(saved && { saved }) });
     }
   }
   return seen;
@@ -91,7 +94,7 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats(), hearts: 0, outAt: 0, lost: false };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), saved: false, avatar: null, score: 0, stats: newStats(), hearts: 0, outAt: 0, lost: false };
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
@@ -147,6 +150,7 @@ export class Room {
     switch (msg.type) {
       case 'likes': // у гостя вместо лайков популярные треки его любимых артистов
         p.likes = sanitizeLikes(msg.tracks);
+        p.saved = [...p.likes.values()].some((x) => x.saved);
         p.guest = msg.guest === true;
         p.artists = new Set((p.guest && Array.isArray(msg.artists) ? msg.artists : []).slice(0, MAX_ARTISTS).map((a) => norm(text(a, 200))).filter(Boolean));
         p.avatar = sanitizeAvatar(msg.avatar);
@@ -203,9 +207,10 @@ export class Room {
   start() {
     this.pool = new Map();
     for (const p of this.online()) {
-      for (const [key, track] of p.likes) {
-        if (!this.pool.has(key)) this.pool.set(key, { ...track, key, owners: [] });
+      for (const [key, { saved, ...track }] of p.likes) {
+        if (!this.pool.has(key)) this.pool.set(key, { ...track, key, owners: [], savers: new Set() });
         this.pool.get(key).owners.push(p.id);
+        if (saved) this.pool.get(key).savers.add(p.id);
       }
     }
     // Чужой лайк на любимого артиста гостя тоже его музыка, иначе в «Чей лайк» верный ответ засчитался бы как ошибка.
@@ -290,10 +295,12 @@ export class Room {
     return null;
   }
 
-  /** Откуда трек: names лайкнули его, fans назвали артиста любимым. */
-  credit(owners) {
-    const list = (wanted) => owners.filter((o) => this.guests.has(o) === wanted).map((o) => this.names.get(o)).filter(Boolean);
-    return { names: list(false), fans: list(true) };
+  /** Откуда трек: names лайкнули его, savers слушают без лайка, fans назвали артиста любимым. */
+  credit(track, owners = track.owners) {
+    const list = (wanted) => owners.filter(wanted).map((o) => this.names.get(o)).filter(Boolean);
+    const guest = (o) => this.guests.has(o);
+    const saver = (o) => !guest(o) && track.savers.has(o);
+    return { names: list((o) => !guest(o) && !saver(o)), savers: list(saver), fans: list(guest) };
   }
 
   pickRound(pick) {
@@ -308,13 +315,13 @@ export class Room {
     if (!media) return null;
     const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
     const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
-    return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track.owners) }, track.owners);
+    return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track) }, track);
   }
 
   /** Вариантов нет: игрок присылает номер трека из общего списка. */
   async typedRound({ track }) {
     const media = await this.music.preview(track);
-    return media && this.makeRound(track, [], [], media, { kind: 'liked', ...this.credit(track.owners) });
+    return media && this.makeRound(track, [], [], media, { kind: 'liked', ...this.credit(track) });
   }
 
   /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
@@ -351,7 +358,7 @@ export class Room {
       if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await spare())]);
     }
     if (options.length < 3) return null;
-    return this.trackRound(answer, options, media, { kind: 'liked', ...this.credit(track.owners) });
+    return this.trackRound(answer, options, media, { kind: 'liked', ...this.credit(track) });
   }
 
   async similarRound({ track, owner }) {
@@ -364,7 +371,7 @@ export class Room {
     if (options.length < 3) return null;
     const media = await this.music.previewById(found.id);
     if (!media) return null;
-    return this.trackRound(answer, options, media, { kind: 'similar', ...this.credit([owner]), artist: track.artist });
+    return this.trackRound(answer, options, media, { kind: 'similar', ...this.credit(track, [owner]), artist: track.artist });
   }
 
   /** Три неверных варианта: сначала разные артисты, повторы артиста только если не хватает. */
@@ -390,8 +397,8 @@ export class Room {
     return this.makeRound(answer, shown, [options.indexOf(answer)], media, origin);
   }
 
-  /** bluffers: кому ответ известен заранее (владельцы лайка), они получают очки за чужие ошибки. */
-  makeRound(answer, options, correct, media, origin, bluffers = []) {
+  /** owned: трек режима «Чей лайк». Его владельцам ответ известен заранее, они получают очки за чужие ошибки. */
+  makeRound(answer, options, correct, media, origin, owned = null) {
     const { title, artist, artists = null, id = null } = answer;
     return {
       answer: { key: answer.key ?? trackKey(answer), title, artist, artists, cover: media.cover, id: origin.kind === 'similar' ? null : id, isrc: answer.isrc ?? media.isrc ?? null },
@@ -399,7 +406,8 @@ export class Room {
       options,
       correct,
       origin,
-      bluffers: new Set(bluffers),
+      bluffers: new Set(owned?.owners),
+      savers: new Set(owned?.savers),
       ready: new Set(),
       answers: new Map(),
       misses: new Map(), // «По памяти»: неверные попытки каждого игрока
@@ -584,7 +592,7 @@ export class Room {
       options = [this.catalog[mine]]; // пока раунд идёт, игрок видит только свой ответ
       mine = 0;
     }
-    const shown = ({ key, title, artist, artists, cover, id, isrc }) => ({ title, artist, artists, cover, id, isrc, liked: p.likes.has(key) });
+    const shown = ({ key, title, artist, artists, cover, id, isrc }) => ({ title, artist, artists, cover, id, isrc, liked: p.likes.has(key) && !p.likes.get(key).saved });
     return {
       type: 'state',
       code: this.code,
@@ -606,6 +614,7 @@ export class Room {
         online: Boolean(q.send),
         likes: q.likes.size,
         guest: q.guest,
+        saved: q.saved,
         artists: q.artists.size,
         avatar: q.avatar,
         score: q.score,
@@ -631,6 +640,7 @@ export class Room {
         audio: r.audio,
         kind: this.settings.mode,
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
+        saver: this.phase !== 'loading' && r.savers.has(p.id), // трек игрока, но без лайка
         // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
         options: this.phase === 'loading' ? null : options,
