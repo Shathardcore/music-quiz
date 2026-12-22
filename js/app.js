@@ -178,7 +178,8 @@ const setHash = (code) => history.replaceState(null, '', location.pathname + (co
 function enter(connect, name, code = '') {
   if (name) store.set('name', name);
   unlockAudio();
-  intro(el('p.big', t(connect === guest ? 'entering' : 'creating')));
+  redraw = () => intro(el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back')));
+  redraw();
   let first = true;
   link = connect({ id: playerId(), name: name || t('player'), code }, {
     state(next, again) {
