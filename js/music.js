@@ -1,0 +1,130 @@
+// Поиск отрывков и похожих треков. Ключи не нужны: публичные API Deezer и iTunes.
+
+const TRANSLIT = Object.fromEntries(
+  Object.entries({
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', к: 'k', л: 'l', м: 'm',
+    н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh',
+    щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', є: 'ye', ґ: 'g',
+  }),
+);
+
+const VERSION = /remaster|live|version|edit|mix|feat|mono|stereo|deluxe|bonus|acoustic|anniversary|from |ремастер|версия/i;
+
+/** «Song (feat. X) - Remastered 2011» → «Song» */
+export function cleanTitle(title) {
+  let t = title.replace(/\s*[([](?:feat|ft|with|prod)\b[^)\]]*[)\]]/gi, '');
+  const parts = t.split(' - ');
+  while (parts.length > 1 && VERSION.test(parts.at(-1))) parts.pop();
+  t = parts.join(' - ').replace(/\s*[([][^)\]]*[)\]]\s*$/, (m) => (VERSION.test(m) ? '' : m));
+  return t.trim() || title.trim();
+}
+
+export function norm(s) {
+  const flat = s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+  return [...flat].map((c) => TRANSLIT[c] ?? c).join('').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+export const trackKey = (t) => `${norm(t.artist)}|${norm(cleanTitle(t.title))}`;
+
+function sameArtist(a, b) {
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x));
+}
+
+const sameTitle = (a, b) => {
+  const x = norm(cleanTitle(a));
+  return x !== '' && x === norm(cleanTitle(b));
+};
+
+async function getJson(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`${new URL(url).host}: ${res.status}`);
+  const body = await res.json();
+  if (body.error) throw new Error(`${new URL(url).host}: ${body.error.message ?? 'error'}`);
+  return body;
+}
+
+/** Deezer не разрешает обычные запросы со страниц (нет CORS), зато отдаёт JSONP. */
+let calls = 0;
+function jsonp(url) {
+  return new Promise((resolve, reject) => {
+    const name = `deezer_${++calls}`;
+    const script = document.createElement('script');
+    const done = (settle, value) => {
+      clearTimeout(timer);
+      script.remove();
+      globalThis[name] = () => {}; // опоздавший ответ не должен падать с ошибкой
+      settle(value);
+    };
+    const timer = setTimeout(() => done(reject, new Error('Deezer: нет ответа')), 6000);
+    globalThis[name] = (body) => (body?.error ? done(reject, new Error(`Deezer: ${body.error.message}`)) : done(resolve, body));
+    script.onerror = () => done(reject, new Error('Deezer: ошибка сети'));
+    script.src = `${url}${url.includes('?') ? '&' : '?'}output=jsonp&callback=${name}`;
+    document.head.append(script);
+  });
+}
+
+const deezer = (path) => (typeof document === 'undefined' ? getJson : jsonp)(`https://api.deezer.com${path}`);
+
+export function createMusic() {
+  const similarCache = new Map(); // id артиста → [{id, title, artist}]
+
+  async function findOnDeezer({ title, artist, isrc }) {
+    if (isrc) {
+      const exact = await deezer(`/track/isrc:${isrc}`).catch(() => null);
+      if (exact?.preview) return exact;
+    }
+    const t = cleanTitle(title);
+    const queries = [`artist:"${artist.replaceAll('"', '')}" track:"${t.replaceAll('"', '')}"`, `${artist} ${t}`];
+    for (const q of queries) {
+      const { data = [] } = await deezer(`/search?limit=15&q=${encodeURIComponent(q)}`);
+      const hit = data.find((d) => sameArtist(d.artist.name, artist) && sameTitle(d.title, t));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  async function findOnItunes({ title, artist }) {
+    const term = encodeURIComponent(`${artist} ${cleanTitle(title)}`);
+    const { results = [] } = await getJson(`https://itunes.apple.com/search?media=music&entity=song&limit=15&term=${term}`);
+    return results.find((r) => r.previewUrl && sameArtist(r.artistName, artist) && sameTitle(r.trackName, title));
+  }
+
+  /** Отрывок для трека: {audio, cover} или null. Ссылки Deezer живут минуты, не кешировать. */
+  async function preview(track) {
+    const d = await findOnDeezer(track).catch(() => null);
+    if (d?.preview) return { audio: d.preview, cover: d.album?.cover_medium ?? null };
+    const i = await findOnItunes(track).catch(() => null);
+    if (i) return { audio: i.previewUrl, cover: i.artworkUrl100?.replace('100x100', '300x300') ?? null };
+    return null;
+  }
+
+  /** Популярные треки артистов, похожих на автора лайкнутого трека. */
+  async function similar(track) {
+    let artist = (await findOnDeezer(track))?.artist;
+    if (!artist) {
+      const { data = [] } = await deezer(`/search/artist?limit=5&q=${encodeURIComponent(track.artist)}`);
+      artist = data.find((a) => sameArtist(a.name, track.artist));
+    }
+    if (!artist) return [];
+    if (similarCache.has(artist.id)) return similarCache.get(artist.id);
+    const { data: related = [] } = await deezer(`/artist/${artist.id}/related?limit=8`);
+    const tops = await Promise.all(
+      related.map((a) => deezer(`/artist/${a.id}/top?limit=8`).then((r) => r.data ?? [], () => [])),
+    );
+    const list = tops.flat().filter((t) => t.preview)
+      .map((t) => ({ id: t.id, title: cleanTitle(t.title), artist: t.artist.name }));
+    if (list.length) similarCache.set(artist.id, list);
+    return list;
+  }
+
+  async function previewById(id) {
+    const t = await deezer(`/track/${id}`).catch(() => null);
+    return t?.preview ? { audio: t.preview, cover: t.album?.cover_medium ?? null } : null;
+  }
+
+  return { preview, similar, previewById };
+}

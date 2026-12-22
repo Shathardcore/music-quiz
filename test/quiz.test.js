@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { cleanTitle, trackKey } from '../js/music.js';
+import { Room, sanitizeLikes } from '../js/game.js';
+import { toTracks } from '../js/spotify.js';
+
+const tracks = (prefix, n) => Array.from({ length: n }, (_, i) => ({ title: `${prefix} song ${i}`, artist: `${prefix} artist ${i}` }));
+
+const fakeMusic = {
+  preview: async (t) => ({ audio: `https://x/${encodeURIComponent(t.title)}.mp3`, cover: null }),
+  similar: async (t) => tracks(`like-${t.artist}`, 6).map((s, i) => ({ ...s, id: `${t.artist}-${i}` })),
+  previewById: async (id) => ({ audio: `https://x/${id}.mp3`, cover: null }),
+};
+
+/** Комната с игроками без сети. Сообщения копируются, как при настоящей передаче. */
+async function setup(t, music = fakeMusic) {
+  const room = new Room('TESTS', music, { loadMs: 300, revealMs: 30 });
+  t.after(() => room.close());
+  const client = async (id, code, onState = () => {}) => {
+    const c = { all: [], waiters: new Set() };
+    const wire = (m) => setImmediate(() => {
+      c.last = m;
+      c.all.push(m);
+      if (m.phase === 'loading' && m.round) c.send({ type: 'ready', n: m.n });
+      onState(m, c);
+      c.waiters.forEach((w) => w());
+    });
+    const send = (m) => wire(structuredClone(m));
+    c.joined = room.join({ id, name: id, send });
+    c.send = (m) => room.handle(id, structuredClone(m));
+    c.leave = () => room.leave(id, send);
+    c.until = (check) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timeout, last: ${JSON.stringify(c.last)}`)), 4000);
+      const w = () => {
+        if (!c.last || !check(c.last)) return;
+        clearTimeout(timer);
+        c.waiters.delete(w);
+        resolve(c.last);
+      };
+      c.waiters.add(w);
+      w();
+    });
+    if (c.joined) await c.until((m) => m.type);
+    return c;
+  };
+  return { client };
+}
+
+const answerWith = (choice) => (m, c) => {
+  if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
+};
+
+for (const mode of ['liked', 'similar']) {
+  test(`игра целиком, режим ${mode}`, async (t) => {
+    const { client } = await setup(t);
+    const a = await client('anna', '', answerWith(0));
+    const b = await client('boris', a.last.code, answerWith(1));
+    a.send({ type: 'likes', tracks: tracks('A', 50) });
+    b.send({ type: 'likes', tracks: tracks('B', 3) });
+    a.send({ type: 'settings', mode, rounds: 5 });
+    b.send({ type: 'settings', mode: 'liked', rounds: 20 }); // не ведущий, не должно сработать
+    await a.until((m) => m.players.every((p) => p.likes) && m.settings.rounds === 5);
+    a.send({ type: 'start' });
+    const end = await a.until((m) => m.phase === 'final');
+
+    const reveals = a.all.filter((m) => m.phase === 'reveal');
+    assert.deepEqual(reveals.map((m) => m.n), [1, 2, 3, 4, 5]);
+    for (const m of reveals) {
+      const { options, correct, answer, origin } = m.round;
+      assert.equal(new Set(options.map((o) => o.title)).size, 4);
+      assert.equal(options[correct].title, answer.title);
+      assert.equal(origin.names.length, 1);
+      assert.equal(/^[AB] song/.test(answer.title), mode === 'liked');
+    }
+    assert.equal(new Set(reveals.map((m) => m.round.answer.title)).size, 5);
+    // Оба владельца попадают в игру, хотя лайков у них 50 и 3.
+    assert.equal(new Set(reveals.flatMap((m) => m.round.origin.names)).size, 2);
+    const anna = reveals.filter((m) => m.round.correct === 0).length;
+    const score = end.players.find((p) => p.name === 'anna').score;
+    assert.ok(anna ? score > 900 * anna && score <= 1000 * anna : score === 0);
+  });
+}
+
+test('до конца раунда ответ не отправляется игрокам', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna');
+  const b = await client('boris', a.last.code);
+  a.send({ type: 'likes', tracks: tracks('A', 10) });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  a.send({ type: 'answer', n: 1, choice: 2 });
+  a.send({ type: 'answer', n: 1, choice: 3 }); // передумать нельзя
+  const m = await a.until((s) => s.round?.mine !== null);
+  assert.equal(m.round.mine, 2);
+  for (const k of ['correct', 'answer', 'origin']) assert.equal(m.round[k], null);
+  b.leave(); // ушедший не держит раунд
+  const r = await a.until((s) => s.phase === 'reveal');
+  assert.equal(r.round.mine, 2);
+});
+
+test('переподключение сохраняет счёт, ведущий передаётся', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna');
+  const b = await client('boris', a.last.code);
+  a.send({ type: 'likes', tracks: tracks('A', 10) });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  a.leave();
+  await b.until((m) => m.isHost);
+  const again = await client('anna', b.last.code);
+  assert.equal(again.last.phase, 'play');
+  assert.equal(again.last.players.length, 2);
+  assert.equal(again.last.isHost, false);
+});
+
+test('мало треков, нет отрывков', async (t) => {
+  const { client } = await setup(t, { ...fakeMusic, preview: async () => null });
+  const a = await client('anna');
+  a.send({ type: 'start' });
+  await a.until((m) => /хотя бы/.test(m.notice));
+  a.send({ type: 'likes', tracks: tracks('A', 20) });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'lobby' && /Не нашлось/.test(m.notice));
+});
+
+test('названия', () => {
+  assert.equal(cleanTitle('Bohemian Rhapsody - Remastered 2011'), 'Bohemian Rhapsody');
+  assert.equal(cleanTitle('Get Lucky (feat. Pharrell Williams) - Radio Edit'), 'Get Lucky');
+  assert.equal(cleanTitle('Судно (Борис Рыжий)'), 'Судно (Борис Рыжий)');
+  assert.equal(trackKey({ artist: 'Кино', title: 'Перемен' }), trackKey({ artist: 'KINO', title: 'Peremen' }));
+});
+
+test('лайки из ответа Spotify', () => {
+  const item = (name, artist, extra = {}) => ({ track: { name, artists: [{ name: artist }], ...extra } });
+  const got = toTracks([item('Перемен', 'Кино', { external_ids: { isrc: 'GBDUW0000053' } }), item('mp3', 'Я', { is_local: true }), { track: null }]);
+  assert.deepEqual(got, [{ title: 'Перемен', artist: 'Кино', isrc: 'GBDUW0000053' }]);
+  const [clean] = sanitizeLikes([{ title: 'a', artist: 'b', isrc: '../search?q=1' }]).values();
+  assert.equal(clean.isrc, null);
+});
+
+test('в комнату помещается шесть человек', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('p0');
+  for (let i = 1; i < 6; i++) await client(`p${i}`, a.last.code);
+  const extra = await client('p6', a.last.code);
+  assert.equal(extra.joined, null);
+});

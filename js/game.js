@@ -1,0 +1,377 @@
+import { cleanTitle, norm, trackKey } from './music.js';
+
+export const MODES = ['liked', 'similar'];
+const ROUNDS = [5, 10, 15, 20];
+const SECONDS = [10, 20, 30];
+const MAX_PLAYERS = 6; // столько людей Spotify пускает в личное приложение: владелец и 5 друзей
+const MAX_LIKES = 5000;
+const MIN_TRACKS = 4;
+
+const randomInt = (n) => Math.floor(Math.random() * n);
+
+export function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+
+export function sanitizeLikes(raw) {
+  const seen = new Map();
+  for (const item of Array.isArray(raw) ? raw.slice(0, MAX_LIKES) : []) {
+    const t = { title: text(item?.title, 200), artist: text(item?.artist, 200) };
+    if (t.title && t.artist) {
+      const isrc = /^[A-Z0-9]{12}$/.test(item.isrc) ? item.isrc : null;
+      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, isrc });
+    }
+  }
+  return seen;
+}
+
+export class Room {
+  constructor(code, music, { loadMs = 6000, revealMs = 7000 } = {}) {
+    Object.assign(this, { code, music, loadMs, revealMs });
+    this.players = new Map();
+    this.hostId = null;
+    this.settings = { mode: 'liked', rounds: 10, seconds: 20 };
+    this.phase = 'lobby';
+    this.used = new Set();
+    this.round = null;
+    this.n = 0;
+    this.notice = null;
+    this.gameId = 0;
+    this.touched = Date.now();
+  }
+
+  // ---------- игроки ----------
+
+  join({ id, name, send }) {
+    let p = this.players.get(id);
+    if (p) {
+      p.name = name || p.name;
+      if (p.send && p.send !== send) p.send({ type: 'replaced' });
+    } else {
+      if (this.online().length >= MAX_PLAYERS) return null;
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), score: 0 };
+      this.players.set(id, p);
+    }
+    p.send = send;
+    this.pickHost();
+    this.broadcast();
+    return p;
+  }
+
+  leave(id, send) {
+    const p = this.players.get(id);
+    if (!p || p.send !== send) return;
+    p.send = null;
+    if (this.phase === 'lobby') this.players.delete(id);
+    this.pickHost();
+    this.checkReady();
+    this.checkAnswers();
+    this.broadcast();
+  }
+
+  online() {
+    return [...this.players.values()].filter((p) => p.send);
+  }
+
+  pickHost() {
+    if (!this.players.get(this.hostId)?.send) this.hostId = this.online()[0]?.id ?? this.hostId;
+  }
+
+  close() {
+    this.closed = true;
+    this.gameId++;
+    clearTimeout(this.timer);
+  }
+
+  // ---------- команды ----------
+
+  handle(id, msg) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.touched = Date.now();
+    const host = id === this.hostId;
+    switch (msg.type) {
+      case 'likes':
+        p.likes = sanitizeLikes(msg.tracks);
+        this.notice = null;
+        break;
+      case 'settings':
+        if (!host || this.phase !== 'lobby') return;
+        if (MODES.includes(msg.mode)) this.settings.mode = msg.mode;
+        if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
+        if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
+        break;
+      case 'start':
+        if (host && ['lobby', 'final'].includes(this.phase)) this.start();
+        return;
+      case 'lobby':
+        if (host) this.toLobby();
+        return;
+      case 'ready':
+        if (this.phase === 'loading' && msg.n === this.n) {
+          this.round?.ready.add(id);
+          this.checkReady();
+        }
+        return;
+      case 'answer':
+        this.answer(p, msg);
+        return;
+      default:
+        return;
+    }
+    this.broadcast();
+  }
+
+  toLobby(notice = null) {
+    this.gameId++;
+    clearTimeout(this.timer);
+    this.phase = 'lobby';
+    this.round = null;
+    this.notice = notice;
+    for (const p of [...this.players.values()]) if (!p.send) this.players.delete(p.id);
+    this.pickHost();
+    this.broadcast();
+  }
+
+  start() {
+    this.pool = new Map();
+    for (const p of this.online()) {
+      for (const [key, track] of p.likes) {
+        if (!this.pool.has(key)) this.pool.set(key, { ...track, key, owners: [] });
+        this.pool.get(key).owners.push(p.id);
+      }
+    }
+    if (this.pool.size < MIN_TRACKS) {
+      this.toLobby(`Нужно хотя бы ${MIN_TRACKS} трека на всех. Лайкните что-нибудь в Spotify и обновите лайки.`);
+      return;
+    }
+    this.gameId++;
+    this.n = 0;
+    this.notice = null;
+    this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
+    for (const p of this.players.values()) p.score = 0;
+    this.queues = null;
+    this.next = this.prepare();
+    this.nextRound(this.gameId);
+  }
+
+  // ---------- выбор треков ----------
+
+  /** Очередь по игрокам по кругу, чтобы тысяча чужих лайков не вытеснила твои двадцать. */
+  draw() {
+    if (!this.queues) {
+      const byOwner = new Map();
+      for (const t of this.pool.values()) {
+        if (this.settings.mode === 'liked' && this.used.has(t.key)) continue;
+        for (const o of t.owners) byOwner.set(o, [...(byOwner.get(o) ?? []), t]);
+      }
+      this.queues = shuffle([...byOwner.entries()].map(([owner, list]) => ({ owner, list: shuffle(list) })));
+      this.drawn = new Set();
+    }
+    while (this.queues.length) {
+      const q = this.queues.shift();
+      const track = q.list.pop();
+      if (!track) continue;
+      this.queues.push(q);
+      if (this.drawn.has(track.key)) continue;
+      this.drawn.add(track.key);
+      return { track, owner: q.owner };
+    }
+    return null;
+  }
+
+  async prepare() {
+    let recycled = false;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const pick = this.draw();
+      if (!pick) {
+        if (recycled) return null;
+        recycled = true;
+        this.queues = null;
+        this.used.clear(); // всё уже звучало, начинаем пул заново
+        continue;
+      }
+      const round = await (this.settings.mode === 'similar' ? this.similarRound(pick) : this.likedRound(pick)).catch(() => null);
+      if (round) {
+        this.used.add(round.answer.key);
+        return round;
+      }
+    }
+    return null;
+  }
+
+  async likedRound({ track }) {
+    const media = await this.music.preview(track);
+    if (!media) return null;
+    let options = this.wrongOptions(track, shuffle([...this.pool.values()]));
+    if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await this.music.similar(track))]);
+    if (options.length < 3) return null;
+    const names = track.owners.map((o) => this.names.get(o)).filter(Boolean);
+    return this.makeRound(track, options, media, { kind: 'liked', names });
+  }
+
+  async similarRound({ track, owner }) {
+    const list = shuffle(await this.music.similar(track)).map((t) => ({ ...t, key: trackKey(t) }));
+    const answer = list.find((t) => !this.pool.has(t.key) && !this.used.has(t.key));
+    if (!answer) return null;
+    const options = this.wrongOptions(answer, list);
+    if (options.length < 3) return null;
+    const media = await this.music.previewById(answer.id);
+    if (!media) return null;
+    return this.makeRound(answer, options, media, { kind: 'similar', names: [this.names.get(owner)], artist: track.artist });
+  }
+
+  /** Три неверных варианта: сначала разные артисты, повторы артиста только если не хватает. */
+  wrongOptions(answer, candidates) {
+    const titles = new Set([norm(answer.title)]);
+    const artists = new Set([norm(answer.artist)]);
+    const first = [];
+    const rest = [];
+    for (const c of candidates) {
+      const t = norm(c.title);
+      if (titles.has(t)) continue;
+      titles.add(t);
+      const a = norm(c.artist);
+      (artists.has(a) ? rest : first).push(c);
+      artists.add(a);
+    }
+    return [...first, ...rest].slice(0, 3);
+  }
+
+  makeRound(answer, wrong, media, origin) {
+    const options = shuffle([answer, ...wrong]);
+    return {
+      answer: { key: answer.key ?? trackKey(answer), title: answer.title, artist: answer.artist, cover: media.cover },
+      audio: media.audio,
+      options: options.map((o) => ({ title: o.title, artist: o.artist })),
+      correct: options.indexOf(answer),
+      origin,
+      ready: new Set(),
+      answers: new Map(),
+    };
+  }
+
+  // ---------- ход раунда ----------
+
+  async nextRound(gameId) {
+    if (this.n >= this.settings.rounds) {
+      this.phase = 'final';
+      this.round = null;
+      this.broadcast();
+      return;
+    }
+    this.phase = 'loading';
+    this.round = null;
+    this.broadcast();
+    const round = await this.next;
+    if (gameId !== this.gameId) return;
+    if (!round) {
+      if (this.n > 0) {
+        this.phase = 'final';
+        this.notice = 'Подходящие отрывки закончились, поэтому игра короче.';
+        this.broadcast();
+      } else this.toLobby('Не нашлось отрывков для этих треков. Проверьте интернет и попробуйте ещё раз.');
+      return;
+    }
+    this.n++;
+    this.round = round;
+    this.broadcast();
+    this.after(this.loadMs, () => this.play());
+    this.checkReady();
+  }
+
+  after(ms, fn) {
+    clearTimeout(this.timer);
+    if (!this.closed) this.timer = setTimeout(fn, ms);
+  }
+
+  checkReady() {
+    if (this.phase !== 'loading' || !this.round) return;
+    if (this.online().every((p) => this.round.ready.has(p.id))) this.play();
+  }
+
+  play() {
+    if (this.phase !== 'loading' || !this.round) return;
+    this.phase = 'play';
+    this.startedAt = Date.now();
+    this.after(this.settings.seconds * 1000, () => this.reveal());
+    if (this.n < this.settings.rounds) this.next = this.prepare();
+    this.broadcast();
+  }
+
+  answer(p, { n, choice }) {
+    if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
+    if (!Number.isInteger(choice) || choice < 0 || choice > 3) return;
+    const total = this.settings.seconds * 1000;
+    const left = Math.max(0, 1 - (Date.now() - this.startedAt) / total);
+    const points = choice === this.round.correct ? Math.round(500 + 500 * left) : 0;
+    this.round.answers.set(p.id, { choice, points });
+    this.broadcast();
+    this.checkAnswers();
+  }
+
+  checkAnswers() {
+    if (this.phase !== 'play') return;
+    const online = this.online();
+    if (online.length && online.every((p) => this.round.answers.has(p.id))) this.reveal();
+  }
+
+  reveal() {
+    if (this.phase !== 'play') return;
+    this.phase = 'reveal';
+    for (const [id, a] of this.round.answers) {
+      const p = this.players.get(id);
+      if (p) p.score += a.points;
+    }
+    const { gameId } = this;
+    this.after(this.revealMs, () => this.nextRound(gameId));
+    this.broadcast();
+  }
+
+  // ---------- что видит игрок ----------
+
+  view(p) {
+    const r = this.round;
+    const open = this.phase === 'reveal';
+    return {
+      type: 'state',
+      code: this.code,
+      phase: this.phase,
+      settings: this.settings,
+      notice: this.notice,
+      me: p.publicId,
+      isHost: p.id === this.hostId,
+      n: this.n,
+      players: [...this.players.values()].map((q) => ({
+        id: q.publicId,
+        name: q.name,
+        host: q.id === this.hostId,
+        online: Boolean(q.send),
+        likes: q.likes.size,
+        score: q.score,
+        answered: r?.answers.has(q.id) ?? false,
+        gained: open ? (r.answers.get(q.id)?.points ?? 0) : null,
+      })),
+      round: r && {
+        audio: r.audio,
+        options: this.phase === 'loading' ? null : r.options,
+        mine: r.answers.get(p.id)?.choice ?? null,
+        leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
+        correct: open ? r.correct : null,
+        answer: open ? { title: r.answer.title, artist: r.answer.artist, cover: r.answer.cover } : null,
+        origin: open ? r.origin : null,
+      },
+    };
+  }
+
+  broadcast() {
+    for (const p of this.online()) p.send(this.view(p));
+  }
+}
