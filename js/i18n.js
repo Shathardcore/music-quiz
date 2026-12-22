@@ -21,7 +21,6 @@ const TEXT = {
   roomCode: ['Код комнаты', 'Код кімнати', 'Room code'],
   join: ['Войти', 'Увійти', 'Join'],
   moreMusic: ['Добавить альбомы и плейлисты', 'Додати альбоми й плейлисти', 'Add albums and playlists'],
-  sources: ['Музыка в игре', 'Музика у грі', 'Music in the game'],
   likesSource: ['Лайки', 'Лайки', 'Likes'],
   heardSource: ['Часто слушаю', 'Часто слухаю', 'Most played'],
   albumsSource: ['Альбомы', 'Альбоми', 'Albums'],

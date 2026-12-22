@@ -171,18 +171,22 @@ const myCat = () => store.get('cat');
 const myAvatar = () => photo ?? myCat();
 const FEW_LIKES = 100; // если лайков меньше, частые треки включены сразу
 
-/** Музыка игрока по видам. При повторе остаётся последний трек: лайк важнее, у Spotify есть точный код записи. */
-const library = () => ({
-  playlists: [...(tube?.playlists ?? []), ...(extra?.playlists ?? [])],
-  albums: extra?.albums ?? [],
-  heard: extra?.heard ?? [],
-  likes: [...(tube?.likes ?? []), ...(likes ?? [])],
-});
-const isUsed = (kind, music) => store.get('sources')?.[kind] ?? (kind !== 'heard' || music.likes.length < FEW_LIKES);
+const KINDS = ['likes', 'heard', 'albums', 'playlists'];
+/** Музыка игрока по сервисам и видам. */
+const library = () => ({ youtube: tube ?? {}, spotify: likes ? { likes, ...extra } : {} });
+/** Включён ли вид. Раньше тумблеры были общими для обоих сервисов, такой выбор сохраняется. */
+function isUsed(service, kind) {
+  const chosen = store.get('sources');
+  const { youtube: y, spotify: s } = library();
+  return chosen?.[service]?.[kind] ?? chosen?.[kind] ?? (kind !== 'heard' || (y.likes?.length ?? 0) + (s.likes?.length ?? 0) < FEW_LIKES);
+}
+/** При повторе в игре остаётся последний трек: лайк важнее, а у Spotify есть точный код записи. */
 const myTracks = () => {
   const music = library();
-  return Object.keys(music).filter((kind) => isUsed(kind, music))
-    .flatMap((kind) => (kind === 'likes' ? music.likes : music[kind].map((track) => ({ ...track, saved: true }))));
+  return KINDS.toReversed().flatMap((kind) => ['youtube', 'spotify'].flatMap((service) => {
+    const list = (isUsed(service, kind) && music[service][kind]) || [];
+    return kind === 'likes' ? list : list.map((track) => ({ ...track, saved: true }));
+  }));
 };
 
 const introduce = () => send({
@@ -549,14 +553,14 @@ async function callback(fromGoogle) {
   }
 }
 
-/** Какую музыку игрок берёт в игру. Пустых видов не показываем. */
-function sourceSwitches() {
-  const music = library();
-  const kinds = ['likes', 'heard', 'albums', 'playlists'].filter((kind) => music[kind].length);
-  if (kinds.length < 2) return false;
-  return el('div.sources', { role: 'group', 'aria-label': t('sources') }, kinds.map((kind) => el('button.source', { type: 'button', role: 'switch', 'data-source': kind, 'aria-checked': String(isUsed(kind, music)), onclick: (e) => {
-    const on = !isUsed(kind, library());
-    store.set('sources', { ...store.get('sources'), [kind]: on });
+/** Какую музыку сервиса игрок берёт в игру. Пустых видов не показываем. */
+function sourceSwitches(service) {
+  const music = library()[service];
+  const kinds = KINDS.filter((kind) => music[kind]?.length);
+  return kinds.length > 0 && el('div.sources', kinds.map((kind) => el('button.source', { type: 'button', role: 'switch', 'data-source': kind, 'aria-checked': String(isUsed(service, kind)), onclick: (e) => {
+    const on = !isUsed(service, kind);
+    const chosen = store.get('sources');
+    store.set('sources', { ...chosen, [service]: { ...chosen?.[service], [kind]: on } });
     e.currentTarget.setAttribute('aria-checked', String(on));
   } }, el('span', t(`${kind}Source`)), el('span.num', music[kind].length))));
 }
@@ -608,18 +612,17 @@ function home() {
     home();
   };
   const key = (text, onclick) => el('button.btn.quiet.small', { type: 'button', onclick }, text);
-  const service = (title, about, ...keys) => el('div.service', el('span', el('b', title), about && el('small', about)), el('div.keys', keys));
+  const service = (id, title, about, keys, ...more) => el(`section.service.${id}`, { 'aria-label': title }, el('div.head', el('span', el('b', title), about && el('small', about)), el('div.keys', keys)), more);
   const amount = (...lists) => t('tracks', { n: lists.flat().length });
   intro(
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
-    el('section.musicbox', { 'aria-label': t('sources') },
-      visitor && service(t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
-      likes ? service('Spotify', amount(likes, ...Object.values(extra ?? {})), key(t('refresh'), startLogin), key(t('logout'), leaveSpotify))
-        : service('Spotify', null, key(t('connect'), startLogin)),
-      likes && !extra && key(t('moreMusic'), startLogin),
-      tube ? service('YouTube Music', amount(tube.likes, tube.playlists), key(t('refresh'), youtubeConsent), key(t('logout'), leaveYoutube))
-        : GOOGLE_CLIENT_ID && service('YouTube Music', null, key(t('connect'), youtubeConsent)),
-      member() && sourceSwitches(),
+    el('div.musicbox',
+      visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
+      likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
+        !extra && key(t('moreMusic'), startLogin), sourceSwitches('spotify'))
+        : service('spotify', 'Spotify', null, key(t('connect'), startLogin)),
+      tube ? service('youtube', 'YouTube Music', amount(tube.likes, tube.playlists), [key(t('refresh'), youtubeConsent), key(t('logout'), leaveYoutube)], sourceSwitches('youtube'))
+        : GOOGLE_CLIENT_ID && service('youtube', 'YouTube Music', null, key(t('connect'), youtubeConsent)),
       installHint()));
 }
 
