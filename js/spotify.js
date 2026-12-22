@@ -1,6 +1,8 @@
 // Вход через Spotify (Authorization Code + PKCE) и чтение лайков. Всё происходит в браузере игрока:
 // токен хранится только в нём и никому не передаётся.
 
+import { t } from './i18n.js';
+
 const PAGE = 50;
 const MAX_PAGES = 20; // до 1000 треков на игрока, чтобы не выбрать квоту Spotify
 const PARALLEL = 3;
@@ -42,8 +44,8 @@ export async function finishLogin(clientId, query) {
   try { pending = JSON.parse(localStorage.getItem(PENDING)); } catch { /* повреждено */ }
   localStorage.removeItem(PENDING);
   const returnTo = /^[A-Z0-9]{5}$/.test(pending?.returnTo) ? pending.returnTo : '';
-  if (!pending || query.get('state') !== pending.state) return { returnTo, error: 'Вход не завершился. Попробуй ещё раз.' };
-  if (query.get('error')) return { returnTo, error: 'Без доступа к лайкам играть не получится. Войди ещё раз и разреши его.' };
+  if (!pending || query.get('state') !== pending.state) return { returnTo, error: t('loginUnfinished') };
+  if (query.get('error')) return { returnTo, error: t('loginDenied') };
   const token = await requestToken({
     client_id: clientId,
     grant_type: 'authorization_code',
@@ -51,7 +53,7 @@ export async function finishLogin(clientId, query) {
     redirect_uri: redirectUri(),
     code_verifier: pending.verifier,
   });
-  return token ? { returnTo, token } : { returnTo, error: 'Spotify не подтвердил вход. Попробуй ещё раз.' };
+  return token ? { returnTo, token } : { returnTo, error: t('loginUnfinished') };
 }
 
 const readSession = () => {
@@ -83,7 +85,7 @@ async function freshToken(clientId) {
   refreshing ??= requestToken({ client_id: clientId, grant_type: 'refresh_token', refresh_token: session?.refresh ?? '' });
   const token = await refreshing;
   refreshing = null;
-  if (!token) throw new SpotifyError('Вход в Spotify устарел. После игры выйди и войди заново.');
+  if (!token) throw new SpotifyError(t('loginExpired'));
   return token;
 }
 
@@ -94,23 +96,23 @@ async function api(token, path, method = 'GET') {
     const res = await fetch(`https://api.spotify.com/v1${path}`, { method, headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
     if (res?.ok) return res.json().catch(() => null); // на сохранение Spotify отвечает пустым телом
     if (res?.status === 403) {
-      throw new SpotifyError('Spotify тебя не пустил. Попроси владельца игры добавить твою почту Spotify в User Management. Если владелец ты, проверь, что у тебя активен Premium.');
+      throw new SpotifyError(t('notInvited'));
     }
     if (res?.status === 429) {
       const body = await res.json().catch(() => null);
-      if (JSON.stringify(body ?? '').includes('QUOTA_EXCEEDED')) throw new SpotifyError('Лимит запросов к Spotify исчерпан. Попробуй позже.');
+      if (JSON.stringify(body ?? '').includes('QUOTA_EXCEEDED')) throw new SpotifyError(t('quota'));
     }
     const pause = res?.status === 429 ? Number(res.headers.get('Retry-After') ?? 2) : 1;
-    if (attempt >= 2 || pause > 15 || res?.status === 401) throw new SpotifyError('Spotify сейчас не отвечает. Попробуй войти ещё раз чуть позже.');
+    if (attempt >= 2 || pause > 15 || res?.status === 401) throw new SpotifyError(t('spotifyDown'));
     await wait(pause * 1000);
   }
 }
 
 export function toTracks(items) {
-  return (items ?? []).flatMap(({ track: t }) => {
-    const artist = t?.artists?.[0]?.name;
-    if (!t?.name || !artist || t.is_local) return [];
-    return [{ title: t.name, artist, isrc: t.external_ids?.isrc, id: t.id }];
+  return (items ?? []).flatMap(({ track }) => {
+    const artist = track?.artists?.[0]?.name;
+    if (!track?.name || !artist || track.is_local) return [];
+    return [{ title: track.name, artist, isrc: track.external_ids?.isrc, id: track.id }];
   });
 }
 
@@ -123,7 +125,7 @@ export async function saveTrack(clientId, { id, isrc, title, artist }) {
     const res = await api(token, `/search?type=track&limit=1&q=${encodeURIComponent(queries.shift())}`);
     found = res?.tracks?.items?.[0]?.id;
   }
-  if (!found) throw new SpotifyError('Этого трека нет в Spotify.');
+  if (!found) throw new SpotifyError(t('notOnSpotify'));
   await api(token, `/me/library?uris=${encodeURIComponent(`spotify:track:${found}`)}`, 'PUT');
   return found;
 }

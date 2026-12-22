@@ -58,7 +58,7 @@ export class Room {
     this.used = new Set();
     this.round = null;
     this.n = 0;
-    this.notice = null;
+    this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
     this.gameId = 0;
     this.history = [];
     this.touched = Date.now();
@@ -73,7 +73,7 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats() };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats() };
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
@@ -183,12 +183,12 @@ export class Room {
       }
     }
     if (this.pool.size < MIN_TRACKS) {
-      this.toLobby(`Нужно хотя бы ${MIN_TRACKS} трека${this.solo ? '' : ' на всех'}. Добавь лайков в Spotify и обнови их в игре.`);
+      this.toLobby({ key: 'needTracks', n: MIN_TRACKS });
       return;
     }
     this.contenders = this.online().filter((p) => p.likes.size).map((p) => p.id);
     if (this.settings.mode === 'whose' && this.contenders.length < MIN_OWNERS) {
-      this.toLobby(`Для режима «Чей лайк» нужны хотя бы ${MIN_OWNERS} игрока с лайками или любимыми артистами.`);
+      this.toLobby({ key: 'needOwners', n: MIN_OWNERS });
       return;
     }
     this.gameId++;
@@ -370,9 +370,9 @@ export class Room {
     if (!round) {
       if (this.n > 0) {
         this.phase = 'final';
-        this.notice = 'Подходящие отрывки закончились, поэтому игра короче.';
+        this.notice = { key: 'shortGame' };
         this.broadcast();
-      } else this.toLobby('Не нашлось отрывков для этих треков. Проверь интернет и попробуй ещё раз.');
+      } else this.toLobby({ key: 'noClips' });
       return;
     }
     this.n++;

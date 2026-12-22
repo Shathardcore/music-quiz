@@ -26,27 +26,27 @@ const EXTRA = {
   scarf: `<path d="M14 53q18 11 36 0l2 7q-20 10-40 0z" fill="#c4472f"/><path d="M41 57l8 1 1 9h-8z" fill="#a83822"/>`,
 };
 
-// имя, шерсть, ушки изнутри, глаза, узор, аксессуар
+// шерсть, ушки изнутри, глаза, узор, аксессуар
 const CATS = [
-  ['Рыжик', '#e59a4c', '#f6c7a0', ['round', '#a9d164'], ['tabby', '#b9682a'], 'phones'],
-  ['Дымок', '#93a0a6', '#d9b8b8', ['round', '#f2c94c'], ['tabby', '#66747b'], null],
-  ['Снежок', '#f5efe2', '#f2b9b4', ['round', '#7fbfe0'], null, 'bow'],
-  ['Уголёк', '#3b3633', '#8b6a6a', ['round', '#cfe06a'], null, 'leaf'],
-  ['Сиам', '#efdfc0', '#8a6a55', ['round', '#6fb4e0'], ['mask', '#8a6850'], null, '#6d5140'],
-  ['Пятнашка', '#f7efe0', '#f2b9b4', ['round', '#9cc46a'], ['calico', '#e09347'], null],
-  ['Маэстро', '#3f3b3a', '#b98a8a', ['round', '#f0b93c'], ['blaze', '#f5efe2'], 'glasses'],
-  ['Персик', '#f3c79b', '#f6b8a4', ['happy'], ['tabby', '#dd9d66'], 'leaf'],
-  ['Соня', '#c3b5a5', '#eac3bb', ['sleepy'], ['blaze', '#f7f0e4'], 'scarf'],
-  ['Мурка', '#a9835f', '#e3b69c', ['round', '#b6d86c'], ['tabby', '#6f5138'], 'beret'],
-  ['Хитрец', '#f5efe2', '#f2b9b4', ['wink', '#9cc46a'], ['patch', '#57504b'], null],
-  ['Меломан', '#7d8a72', '#d8b6ad', ['happy'], ['tabby', '#56634d'], 'phones'],
+  ['#e59a4c', '#f6c7a0', ['round', '#a9d164'], ['tabby', '#b9682a'], 'phones'],
+  ['#93a0a6', '#d9b8b8', ['round', '#f2c94c'], ['tabby', '#66747b'], null],
+  ['#f5efe2', '#f2b9b4', ['round', '#7fbfe0'], null, 'bow'],
+  ['#3b3633', '#8b6a6a', ['round', '#cfe06a'], null, 'leaf'],
+  ['#efdfc0', '#8a6a55', ['round', '#6fb4e0'], ['mask', '#8a6850'], null, '#6d5140'],
+  ['#f7efe0', '#f2b9b4', ['round', '#9cc46a'], ['calico', '#e09347'], null],
+  ['#3f3b3a', '#b98a8a', ['round', '#f0b93c'], ['blaze', '#f5efe2'], 'glasses'],
+  ['#f3c79b', '#f6b8a4', ['happy'], ['tabby', '#dd9d66'], 'leaf'],
+  ['#c3b5a5', '#eac3bb', ['sleepy'], ['blaze', '#f7f0e4'], 'scarf'],
+  ['#a9835f', '#e3b69c', ['round', '#b6d86c'], ['tabby', '#6f5138'], 'beret'],
+  ['#f5efe2', '#f2b9b4', ['wink', '#9cc46a'], ['patch', '#57504b'], null],
+  ['#7d8a72', '#d8b6ad', ['happy'], ['tabby', '#56634d'], 'phones'],
 ];
 
-export const CAT_NAMES = CATS.map(([name]) => name);
+export const CAT_COUNT = CATS.length;
 
 /** SVG-картинка котёнка. Номер вне списка даёт первого. */
 export function catSvg(index) {
-  const [, fur, inner, [eyes, iris], coat, extra, ears = fur] = CATS[index] ?? CATS[0];
+  const [fur, inner, [eyes, iris], coat, extra, ears = fur] = CATS[index] ?? CATS[0];
   const dark = ['#3b3633', '#3f3b3a'].includes(fur);
   const muzzle = coat?.[0] === 'mask' ? '#fff0' : '#ffffff';
   return `<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">

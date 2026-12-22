@@ -59,10 +59,10 @@ const SWEEP = 270; // от -135° до 135°
 const STEP = 0.05;
 
 /** Ручка громкости: крутить мышью или пальцем, колесом, стрелками. */
-export function volumeKnob(value, onChange) {
+export function volumeKnob(value, label, onChange) {
   const knob = document.createElement('div');
   knob.className = 'knob';
-  for (const [k, v] of Object.entries({ role: 'slider', tabindex: 0, 'aria-label': 'Громкость', 'aria-valuemin': 0, 'aria-valuemax': 100 })) knob.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ role: 'slider', tabindex: 0, 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': 100 })) knob.setAttribute(k, v);
   const marks = Array.from({ length: 11 }, (_, i) => {
     const mark = document.createElement('i');
     mark.style.setProperty('--at', `${-135 + i * 27}deg`);

@@ -1,0 +1,199 @@
+// Тексты на трёх языках. Порядок в строках таблицы: русский, украинский, английский.
+// Формы числа разделены «|»: один, несколько, много (в английском две формы).
+
+export const LANGS = { ru: 'RU', uk: 'UA', en: 'EN' };
+const ORDER = Object.keys(LANGS);
+
+const TEXT = {
+  // главная
+  lead: ['Угадай трек раньше друзей', 'Вгадай трек раніше за друзів', 'Name that track before your friends do'],
+  forFriends: ['для своих', 'для своїх', 'for friends'],
+  language: ['Язык', 'Мова', 'Language'],
+  spotifyLogin: ['Войти через Spotify', 'Увійти через Spotify', 'Log in with Spotify'],
+  playAsGuest: ['Играть гостем', 'Грати гостем', 'Play as guest'],
+  yourName: ['Имя', 'Імʼя', 'Name'],
+  player: ['Игрок', 'Гравець', 'Player'],
+  pickCat: ['Выбрать котёнка', 'Обрати котика', 'Choose a kitten'],
+  kitten: ['Котёнок {n}', 'Котик {n}', 'Kitten {n}'],
+  createRoom: ['Создать комнату', 'Створити кімнату', 'Create room'],
+  playSolo: ['Играть одному', 'Грати одному', 'Play solo'],
+  roomCode: ['Код комнаты', 'Код кімнати', 'Room code'],
+  join: ['Войти', 'Увійти', 'Join'],
+  fromSpotify: ['{n} трек из Spotify|{n} трека из Spotify|{n} треков из Spotify', '{n} трек зі Spotify|{n} треки зі Spotify|{n} треків зі Spotify', '{n} track from Spotify|{n} tracks from Spotify'],
+  refresh: ['Обновить', 'Оновити', 'Refresh'],
+  logout: ['Выйти', 'Вийти', 'Log out'],
+  edit: ['Изменить', 'Змінити', 'Edit'],
+  install: ['Установить приложение', 'Встановити застосунок', 'Install app'],
+  installSteps: ['Нажми «Поделиться», затем «На экран „Домой“»', 'Натисни «Поширити», потім «На початковий екран»', 'Tap Share, then Add to Home Screen'],
+  // гость
+  favourites: ['Любимые артисты: {n} из 5', 'Улюблені артисти: {n} з 5', 'Favourite artists: {n} of 5'],
+  searchArtist: ['Найти артиста', 'Знайти артиста', 'Find an artist'],
+  remove: ['Убрать: {name}', 'Прибрати: {name}', 'Remove: {name}'],
+  nobodyFound: ['Никого не нашлось', 'Нікого не знайдено', 'No artists found'],
+  searchFailed: ['Поиск не отвечает. Проверь интернет.', 'Пошук не відповідає. Перевір інтернет.', 'Search is not responding. Check your connection.'],
+  done: ['Готово', 'Готово', 'Done'],
+  collecting: ['Собираю треки', 'Збираю треки', 'Getting tracks'],
+  back: ['Назад', 'Назад', 'Back'],
+  tracksFailed: ['Треки не загрузились. Попробуй ещё раз.', 'Треки не завантажились. Спробуй ще раз.', 'Tracks did not load. Try again.'],
+  // вход
+  loadingLikes: ['Загружаю лайки: {n}', 'Завантажую лайки: {n}', 'Loading likes: {n}'],
+  likesFailed: ['Лайки не загрузились. Попробуй ещё раз.', 'Лайки не завантажились. Спробуй ще раз.', 'Likes did not load. Try again.'],
+  loginNotOpened: ['Вход не открылся. Нужен адрес https.', 'Вхід не відкрився. Потрібна адреса https.', 'Login did not open. An https address is required.'],
+  noClientId: ['Игра не подключена к Spotify. Шаги есть в README.', 'Гру не підключено до Spotify. Кроки є в README.', 'The game is not connected to Spotify. See the README.'],
+  loginUnfinished: ['Вход не завершился. Попробуй ещё раз.', 'Вхід не завершився. Спробуй ще раз.', 'Login did not finish. Try again.'],
+  loginDenied: ['Нужен доступ к лайкам. Войди ещё раз и разреши его.', 'Потрібен доступ до лайків. Увійди ще раз і дозволь його.', 'Access to your likes is needed. Log in again and allow it.'],
+  loginExpired: ['Вход в Spotify устарел. Войди заново.', 'Вхід у Spotify застарів. Увійди знову.', 'Your Spotify login has expired. Log in again.'],
+  notInvited: ['Spotify не пустил. Владелец игры должен добавить твою почту в User Management и иметь Premium.', 'Spotify не пустив. Власник гри має додати твою пошту в User Management і мати Premium.', 'Spotify refused access. The game owner must add your email in User Management and have Premium.'],
+  quota: ['Лимит Spotify исчерпан. Попробуй позже.', 'Ліміт Spotify вичерпано. Спробуй пізніше.', 'Spotify limit reached. Try again later.'],
+  spotifyDown: ['Spotify не отвечает. Попробуй чуть позже.', 'Spotify не відповідає. Спробуй трохи пізніше.', 'Spotify is not responding. Try again later.'],
+  notOnSpotify: ['Этого трека нет в Spotify', 'Цього треку немає в Spotify', 'This track is not on Spotify'],
+  // связь
+  entering: ['Захожу в комнату', 'Заходжу в кімнату', 'Joining the room'],
+  creating: ['Создаю комнату', 'Створюю кімнату', 'Creating a room'],
+  needName: ['Напиши имя', 'Напиши імʼя', 'Enter your name'],
+  needCode: ['В коде 5 знаков', 'У коді 5 знаків', 'The code has 5 characters'],
+  reconnecting: ['Связь пропала, подключаюсь снова', 'Звʼязок зник, підключаюся знову', 'Connection lost, reconnecting'],
+  roomFull: ['Комната заполнена', 'Кімната заповнена', 'The room is full'],
+  roomFailed: ['Комната не создалась. Проверь интернет.', 'Кімната не створилась. Перевір інтернет.', 'Could not create a room. Check your connection.'],
+  hostUnreachable: ['Не получилось соединиться. Попробуй другую сеть.', 'Не вдалося зʼєднатися. Спробуй іншу мережу.', 'Could not connect. Try another network.'],
+  roomNotFound: ['Комната не найдена. Проверь код.', 'Кімнату не знайдено. Перевір код.', 'Room not found. Check the code.'],
+  connectionLost: ['Связь прервалась. Проверь интернет.', 'Звʼязок перервався. Перевір інтернет.', 'Connection lost. Check your network.'],
+  hostLeft: ['Ведущий вышел из игры', 'Ведучий вийшов із гри', 'The host left the game'],
+  otherTab: ['Игра открыта в другой вкладке', 'Гру відкрито в іншій вкладці', 'The game is open in another tab'],
+  // комната
+  invite: ['Пригласить', 'Запросити', 'Invite'],
+  inviteText: ['Заходи играть в Guezus', 'Заходь грати в Guezus', 'Join me in Guezus'],
+  linkCopied: ['Ссылка скопирована', 'Посилання скопійовано', 'Link copied'],
+  copyLink: ['Скопируй ссылку:', 'Скопіюй посилання:', 'Copy the link:'],
+  solo: ['Игра одному', 'Гра наодинці', 'Solo game'],
+  toHome: ['На главную', 'На головну', 'Home'],
+  mode: ['Режим', 'Режим', 'Mode'],
+  liked: ['Лайкнутые', 'Вподобані', 'Liked'],
+  likedAbout: ['Музыка всех игроков', 'Музика всіх гравців', 'Music from every player'],
+  likedSolo: ['Твоя музыка', 'Твоя музика', 'Your own music'],
+  hard: ['Лайкнутые hard', 'Вподобані hard', 'Liked hard'],
+  hardAbout: ['Варианты одного артиста', 'Варіанти одного артиста', 'All options by one artist'],
+  similar: ['Похожие', 'Схожі', 'Similar'],
+  similarAbout: ['Новые треки похожих артистов', 'Нові треки схожих артистів', 'New tracks by similar artists'],
+  notes: ['С трёх нот', 'З трьох нот', 'Three notes'],
+  notesAbout: ['Отрывки 1, 2, 4 и 8 секунд', 'Уривки 1, 2, 4 і 8 секунд', 'Clips of 1, 2, 4 and 8 seconds'],
+  whose: ['Чей лайк', 'Чий лайк', 'Whose like'],
+  whoseAbout: ['Угадай, чей трек. От 3 игроков', 'Вгадай, чий трек. Від 3 гравців', 'Guess whose track it is. 3+ players'],
+  rounds: ['Раунды', 'Раунди', 'Rounds'],
+  secondsToAnswer: ['Секунды', 'Секунди', 'Seconds'],
+  start: ['Начать игру', 'Почати гру', 'Start game'],
+  waitStart: ['Игру начнёт {name}', 'Гру почне {name}', '{name} will start the game'],
+  players: ['Игроки', 'Гравці', 'Players'],
+  records: ['Мои рекорды', 'Мої рекорди', 'My records'],
+  notYet: ['ещё нет', 'ще немає', 'none yet'],
+  you: ['ты', 'ти', 'you'],
+  host: ['ведущий', 'ведучий', 'host'],
+  guest: ['гость', 'гість', 'guest'],
+  tracks: ['{n} трек|{n} трека|{n} треков', '{n} трек|{n} треки|{n} треків', '{n} track|{n} tracks'],
+  artists: ['{n} артист|{n} артиста|{n} артистов', '{n} артист|{n} артисти|{n} артистів', '{n} artist|{n} artists'],
+  seats: ['Ещё {n} место|Ещё {n} места|Ещё {n} мест', 'Ще {n} місце|Ще {n} місця|Ще {n} місць', '{n} more seat|{n} more seats'],
+  needTracks: ['Мало музыки: нужно хотя бы {n} трека', 'Замало музики: потрібно хоча б {n} треки', 'Not enough music: at least {n} tracks are needed'],
+  needOwners: ['Для «Чей лайк» нужны {n} игрока с музыкой', 'Для «Чий лайк» потрібні {n} гравці з музикою', 'Whose like needs {n} players with music'],
+  noClips: ['Отрывки не нашлись. Проверь интернет.', 'Уривки не знайшлися. Перевір інтернет.', 'No clips found. Check your connection.'],
+  shortGame: ['Отрывки закончились раньше раундов', 'Уривки закінчилися раніше за раунди', 'The clips ran out before the rounds did'],
+  // раунд
+  volume: ['Громкость', 'Гучність', 'Volume'],
+  roundOf: ['Раунд {n} из {total}', 'Раунд {n} з {total}', 'Round {n} of {total}'],
+  ofTotal: ['из {total}', 'з {total}', 'of {total}'],
+  loadingRound: ['Ставлю пластинку', 'Ставлю платівку', 'Dropping the needle'],
+  whatPlays: ['Что играет?', 'Що грає?', 'What is playing?'],
+  whoLiked: ['Кто это лайкнул?', 'Хто це лайкнув?', 'Who liked this?'],
+  whoseMusic: ['Чья это музыка?', 'Чия це музика?', 'Whose music is this?'],
+  yourLike: ['Это твой лайк', 'Це твій лайк', 'This is your like'],
+  yourArtist: ['Это твой артист', 'Це твій артист', 'This is your artist'],
+  bluffHint: ['Нажми что угодно. Чужие ошибки дают тебе очки.', 'Натисни будь-що. Чужі помилки дають тобі очки.', 'Pick anything. You score when others get it wrong.'],
+  soundOn: ['Включить звук', 'Увімкнути звук', 'Turn sound on'],
+  clipFailed: ['Отрывок не загрузился', 'Уривок не завантажився', 'The clip did not load'],
+  right: ['Точно!', 'Точно!', 'Correct!'],
+  miss: ['Мимо', 'Повз', 'Missed'],
+  timeUp: ['Время вышло', 'Час вийшов', 'Time is up'],
+  bluffWorked: ['Блеф удался! +{n}', 'Блеф вдався! +{n}', 'Bluff worked! +{n}'],
+  bluffFailed: ['Блеф не удался', 'Блеф не вдався', 'Bluff failed'],
+  inLikes: ['В лайках: {names}', 'У лайках: {names}', 'Liked by {names}'],
+  fanOf: ['Любимый артист: {names}', 'Улюблений артист: {names}', 'Favourite artist of {names}'],
+  similarTo: ['Похоже на {artist}', 'Схоже на {artist}', 'Similar to {artist}'],
+  similarFrom: ['Похоже на {artist} ({names})', 'Схоже на {artist} ({names})', 'Similar to {artist} ({names})'],
+  like: ['Лайкнуть', 'Лайкнути', 'Like'],
+  saving: ['Сохраняю', 'Зберігаю', 'Saving'],
+  inYourLikes: ['В лайках', 'У лайках', 'Liked'],
+  likeFailed: ['Лайк не сохранился', 'Лайк не зберігся', 'The like was not saved'],
+  next: ['Дальше', 'Далі', 'Next'],
+  toResults: ['К итогам', 'До підсумків', 'See results'],
+  endGame: ['Закончить игру', 'Завершити гру', 'End game'],
+  // таблица
+  place: ['Место', 'Місце', 'Place'],
+  guessed: ['Угадано', 'Вгадано', 'Correct'],
+  multiplier: ['Множитель', 'Множник', 'Multiplier'],
+  bestStreak: ['Лучшая серия', 'Найкраща серія', 'Best streak'],
+  avgTime: ['Среднее время', 'Середній час', 'Average time'],
+  byRound: ['По раундам', 'За раундами', 'By round'],
+  points: ['Очки', 'Очки', 'Points'],
+  record: ['Рекорд', 'Рекорд', 'Record'],
+  beaten: ['побит!', 'побито!', 'beaten!'],
+  none: ['нет', 'немає', 'none'],
+  seconds: ['{n} с', '{n} с', '{n} s'],
+  offline: ['не в сети', 'не в мережі', 'offline'],
+  answered: ['есть ответ', 'є відповідь', 'answered'],
+  thinking: ['думает', 'думає', 'thinking'],
+  markRight: ['верно', 'правильно', 'correct'],
+  markWrong: ['мимо', 'повз', 'wrong'],
+  markNone: ['без ответа', 'без відповіді', 'no answer'],
+  markOwn: ['своя музыка', 'своя музика', 'own music'],
+  roundMark: ['Раунд {n}: {mark}', 'Раунд {n}: {mark}', 'Round {n}: {mark}'],
+  up: ['Выше на {n}', 'Вище на {n}', 'Up {n}'],
+  down: ['Ниже на {n}', 'Нижче на {n}', 'Down {n}'],
+  summary: ['серия {n}, {time}', 'серія {n}, {time}', 'streak {n}, {time}'],
+  streak: ['серия {n}', 'серія {n}', 'streak {n}'],
+  // итоги
+  nobodyScored: ['Никто не угадал', 'Ніхто не вгадав', 'Nobody scored'],
+  draw: ['Ничья: {names}', 'Нічия: {names}', 'Draw: {names}'],
+  winner: ['Победа: {name}', 'Перемога: {name}', '{name} wins'],
+  again: ['Ещё раз', 'Ще раз', 'Play again'],
+  changeMode: ['Сменить режим', 'Змінити режим', 'Change mode'],
+  waitHost: ['Ждём ведущего', 'Чекаємо на ведучого', 'Waiting for the host'],
+  played: ['Что играло', 'Що грало', 'Tracks played'],
+  nPoints: ['{n} очко|{n} очка|{n} очков', '{n} очко|{n} очки|{n} очок', '{n} point|{n} points'],
+  newRecord: ['Новый рекорд! Прошлый: {n}', 'Новий рекорд! Минулий: {n}', 'New record! The last one was {n}'],
+  firstRecord: ['Первый рекорд', 'Перший рекорд', 'First record'],
+  sameRecord: ['Повторение рекорда', 'Повторення рекорду', 'Record matched'],
+  toRecord: ['До рекорда: {n}', 'До рекорду: {n}', '{n} short of the record'],
+};
+
+function detect() {
+  try {
+    const saved = localStorage.getItem('lang');
+    if (LANGS[saved]) return saved;
+  } catch { /* приватный режим или тесты */ }
+  for (const tag of globalThis.navigator?.languages ?? []) {
+    const code = tag.slice(0, 2).toLowerCase();
+    if (LANGS[code]) return code;
+  }
+  return 'en';
+}
+
+let lang = detect();
+export const getLang = () => lang;
+export function setLang(next) {
+  lang = next;
+  try { localStorage.setItem('lang', next); } catch { /* приватный режим */ }
+}
+
+/** Текст по ключу. {n} и другие метки заменяются значениями, по n выбирается форма числа. */
+export function t(key, values = {}) {
+  let text = TEXT[key][ORDER.indexOf(lang)];
+  if (text.includes('|')) {
+    const forms = text.split('|');
+    const rule = new Intl.PluralRules(lang).select(values.n);
+    text = forms[rule === 'one' ? 0 : rule === 'few' ? 1 : forms.length - 1];
+  }
+  return text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? '');
+}
+
+export const number = (value, digits = 0) => value.toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+
+export const texts = TEXT; // для тестов

@@ -1,6 +1,7 @@
 // Комнаты без своего сервера: игра идёт во вкладке ведущего, остальные подключаются к ней напрямую (WebRTC).
 // Публичный сервер PeerJS только знакомит браузеры друг с другом.
 import { Room } from './game.js';
+import { t } from './i18n.js';
 import { createMusic } from './music.js';
 
 const PREFIX = 'chey-layk-';
@@ -45,7 +46,7 @@ function accept(room, conn) {
     else if (msg.type === 'join' && typeof msg.id === 'string' && /^[\w-]{16,64}$/.test(msg.id)) {
       const name = typeof msg.name === 'string' ? msg.name.replace(/\s+/g, ' ').trim().slice(0, 20) : '';
       if (room.join({ id: msg.id, name, send })) id = msg.id;
-      else send({ type: 'error', text: 'Комната заполнена.' });
+      else send({ type: 'error', key: 'roomFull' });
     }
   });
 }
@@ -70,7 +71,7 @@ export function host({ id, name }, on) {
       if (room || closed) return;
       peer.destroy();
       if (e.type === 'unavailable-id') open();
-      else on.error('Не получилось создать комнату. Проверь интернет и попробуй ещё раз.');
+      else on.error(t('roomFailed'));
     });
   };
   open();
@@ -123,21 +124,21 @@ export function guest({ id, name, code }, on) {
     const current = newPeer();
     peer = current;
     const fail = (reason, limit) => peer === current && retry(reason, limit);
-    timer = setTimeout(() => fail('Не получилось соединиться с ведущим. Попробуй другую сеть, например мобильный интернет.'), 15_000);
+    timer = setTimeout(() => fail(t('hostUnreachable')), 15_000);
     current.on('error', (e) => (e.type === 'peer-unavailable'
-      ? fail('Комната не найдена. Проверь код: возможно, ведущий закрыл игру.', joined ? 2 : 0)
-      : fail('Связь прервалась. Проверь интернет и попробуй ещё раз.')));
+      ? fail(t('roomNotFound'), joined ? 2 : 0)
+      : fail(t('connectionLost'))));
     current.on('open', () => {
       if (conn && conn.provider === current) return;
       conn = current.connect(PREFIX + code, { reliable: true });
-      stopPing = keepAlive(conn, () => fail('Ведущий вышел из игры.'));
+      stopPing = keepAlive(conn, () => fail(t('hostLeft')));
       conn.on('open', () => conn.send({ type: 'join', id, name }));
-      conn.on('close', () => fail('Ведущий вышел из игры.'));
+      conn.on('close', () => fail(t('hostLeft')));
       conn.on('data', (msg) => {
         if (closed || peer !== current) return;
         if (msg.type === 'error' || msg.type === 'replaced') {
           closed = true;
-          on.error(msg.type === 'error' ? msg.text : 'Игра открыта в другой вкладке.');
+          on.error(t(msg.type === 'error' ? 'roomFull' : 'otherTab'));
           stop();
         } else if (msg.type === 'state') {
           clearTimeout(timer);

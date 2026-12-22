@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { toTracks } from '../js/spotify.js';
@@ -124,10 +125,10 @@ test('мало треков, нет отрывков', async (t) => {
   const { client } = await setup(t, { ...fakeMusic, preview: async () => null });
   const a = await client('anna');
   a.send({ type: 'start' });
-  await a.until((m) => /хотя бы/.test(m.notice));
+  await a.until((m) => m.notice?.key === 'needTracks');
   a.send({ type: 'likes', tracks: tracks('A', 20) });
   a.send({ type: 'start' });
-  await a.until((m) => m.phase === 'lobby' && /Не нашлось/.test(m.notice));
+  await a.until((m) => m.phase === 'lobby' && m.notice?.key === 'noClips');
 });
 
 test('названия', () => {
@@ -164,7 +165,7 @@ test('режим «Чей лайк»: варианты, блеф, таблица
   b.send({ type: 'likes', tracks: tracks('boris', 9) });
   a.send({ type: 'settings', mode: 'whose', rounds: 5 });
   a.send({ type: 'start' });
-  await a.until((m) => /3 игрока/.test(m.notice));
+  await a.until((m) => m.notice?.key === 'needOwners');
   const v = await client('vera', '', (m, c) => {
     if (m.phase === 'play') seen.push(m.round);
     answerWith(1)(m, c);
@@ -269,4 +270,18 @@ test('аватарки только из списка или с серверов
   assert.equal(sanitizeAvatar(12), null);
   assert.equal(sanitizeAvatar('https://i.scdn.co/image/abc'), 'https://i.scdn.co/image/abc');
   for (const bad of ['http://i.scdn.co/a', 'https://evil.com/i.scdn.co/', 'https://evilscdn.co/a', 'https://scdn.co.evil.com/a', 'javascript:1', {}, null]) assert.equal(sanitizeAvatar(bad), null);
+});
+
+test('тексты: три языка с одинаковыми метками и формами числа', () => {
+  const marks = (s) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
+  for (const [key, list] of Object.entries(texts)) {
+    assert.equal(list.length, Object.keys(LANGS).length, key);
+    for (const s of list) assert.deepEqual(marks(s), marks(list[0]), key);
+    const forms = list.map((s) => s.split('|').length);
+    assert.ok(forms.join() === '1,1,1' || forms.join() === '3,3,2', key);
+  }
+  const say = (lang, n) => (setLang(lang), tr('tracks', { n }));
+  assert.deepEqual([1, 3, 5, 11, 21].map((n) => say('ru', n)), ['1 трек', '3 трека', '5 треков', '11 треков', '21 трек']);
+  assert.deepEqual([1, 3, 5, 12].map((n) => say('uk', n)), ['1 трек', '3 треки', '5 треків', '12 треків']);
+  assert.deepEqual([1, 3].map((n) => say('en', n)), ['1 track', '3 tracks']);
 });
