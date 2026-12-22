@@ -138,5 +138,17 @@ export function createMusic() {
     return t?.preview ? { audio: t.preview, cover: t.album?.cover_big ?? null, isrc: t.isrc } : null;
   }
 
-  return { preview, similar, sameArtist: sameArtistTracks, previewById };
+  /** Поиск артистов для гостя. */
+  async function findArtists(query) {
+    const { data = [] } = await deezer(`/search/artist?limit=6&q=${encodeURIComponent(query)}`);
+    return data.map((a) => ({ id: a.id, name: a.name, picture: a.picture_medium }));
+  }
+
+  /** Самые популярные треки артиста по его id в Deezer. */
+  async function artistTracks({ id, name }) {
+    const { data = [] } = await deezer(`/artist/${id}/top?limit=50`);
+    return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name }));
+  }
+
+  return { findArtists, artistTracks, preview, similar, sameArtist: sameArtistTracks, previewById };
 }

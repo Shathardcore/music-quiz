@@ -3,13 +3,15 @@ import { cleanTitle, norm, trackKey } from './music.js';
 export const MODES = ['liked', 'hard', 'similar', 'notes', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
-const MAX_PLAYERS = 6; // столько людей Spotify пускает в личное приложение: владелец и 5 друзей
+const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
+const MAX_ARTISTS = 5;
+const CATS = 12;
 const MAX_LIKES = 5000;
 const MIN_TRACKS = 4;
 const MIN_OWNERS = 3; // вдвоём «Чей лайк» решается без музыки
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MAX_MULTIPLIER = 3;
-const COLORS = 6;
+const COLORS = 8;
 
 const randomInt = (n) => Math.floor(Math.random() * n);
 
@@ -35,6 +37,13 @@ export function sanitizeLikes(raw) {
     }
   }
   return seen;
+}
+
+/** Аватарка: номер котёнка или фото профиля с серверов Spotify. Чужие адреса не пропускаем. */
+export function sanitizeAvatar(raw) {
+  if (Number.isInteger(raw) && raw >= 0 && raw < CATS) return raw;
+  const photo = /^https:\/\/([\w-]+\.)*(scdn\.co|spotifycdn\.com|fbsbx\.com)\//;
+  return typeof raw === 'string' && raw.length < 1000 && photo.test(raw) ? raw : null;
 }
 
 const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
@@ -64,7 +73,7 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), score: 0, stats: newStats() };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats() };
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
@@ -108,8 +117,11 @@ export class Room {
     this.touched = Date.now();
     const host = id === this.hostId;
     switch (msg.type) {
-      case 'likes':
+      case 'likes': // у гостя вместо лайков популярные треки его любимых артистов
         p.likes = sanitizeLikes(msg.tracks);
+        p.guest = msg.guest === true;
+        p.artists = new Set((p.guest && Array.isArray(msg.artists) ? msg.artists : []).slice(0, MAX_ARTISTS).map((a) => norm(text(a, 200))).filter(Boolean));
+        p.avatar = sanitizeAvatar(msg.avatar);
         this.notice = null;
         break;
       case 'settings':
@@ -164,13 +176,19 @@ export class Room {
         this.pool.get(key).owners.push(p.id);
       }
     }
+    // Чужой лайк на любимого артиста гостя тоже его музыка, иначе в «Чей лайк» верный ответ засчитался бы как ошибка.
+    for (const p of this.online()) {
+      for (const t of p.artists.size ? this.pool.values() : []) {
+        if (p.artists.has(norm(t.artist)) && !t.owners.includes(p.id)) t.owners.push(p.id);
+      }
+    }
     if (this.pool.size < MIN_TRACKS) {
       this.toLobby(`Нужно хотя бы ${MIN_TRACKS} трека${this.solo ? '' : ' на всех'}. Добавь лайков в Spotify и обнови их в игре.`);
       return;
     }
     this.contenders = this.online().filter((p) => p.likes.size).map((p) => p.id);
     if (this.settings.mode === 'whose' && this.contenders.length < MIN_OWNERS) {
-      this.toLobby(`Для режима «Чей лайк» нужны хотя бы ${MIN_OWNERS} игрока с лайками.`);
+      this.toLobby(`Для режима «Чей лайк» нужны хотя бы ${MIN_OWNERS} игрока с лайками или любимыми артистами.`);
       return;
     }
     this.gameId++;
@@ -178,6 +196,7 @@ export class Room {
     this.history = [];
     this.notice = null;
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
+    this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
     for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats() });
     this.queues = null;
     this.next = this.prepare();
@@ -230,6 +249,12 @@ export class Room {
     return null;
   }
 
+  /** Откуда трек: names лайкнули его, fans назвали артиста любимым. */
+  credit(owners) {
+    const list = (wanted) => owners.filter((o) => this.guests.has(o) === wanted).map((o) => this.names.get(o)).filter(Boolean);
+    return { names: list(false), fans: list(true) };
+  }
+
   pickRound(pick) {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
@@ -242,7 +267,7 @@ export class Room {
     if (!media) return null;
     const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
     const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
-    return this.makeRound(track, options, correct, media, { kind: 'whose', names: track.owners.map((o) => this.names.get(o)) }, track.owners);
+    return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track.owners) }, track.owners);
   }
 
   /** Неверные варианты: другие песни того же артиста, а если их мало, песни похожих артистов. */
@@ -255,7 +280,7 @@ export class Room {
     let options = this.lookalikes(track, shuffle(own));
     if (options.length < 3) options = this.lookalikes(track, [...options, ...shuffle(await this.music.similar(track))]);
     if (options.length < 3) return null;
-    return this.trackRound({ ...track, title }, options, media, { kind: 'liked', names: track.owners.map((o) => this.names.get(o)).filter(Boolean) });
+    return this.trackRound({ ...track, title }, options, media, { kind: 'liked', ...this.credit(track.owners) });
   }
 
   lookalikes(answer, candidates) {
@@ -276,8 +301,7 @@ export class Room {
     let options = this.wrongOptions(track, shuffle([...this.pool.values()]));
     if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await this.music.similar(track))]);
     if (options.length < 3) return null;
-    const names = track.owners.map((o) => this.names.get(o)).filter(Boolean);
-    return this.trackRound(track, options, media, { kind: 'liked', names });
+    return this.trackRound(track, options, media, { kind: 'liked', ...this.credit(track.owners) });
   }
 
   async similarRound({ track, owner }) {
@@ -288,7 +312,7 @@ export class Room {
     if (options.length < 3) return null;
     const media = await this.music.previewById(answer.id);
     if (!media) return null;
-    return this.trackRound(answer, options, media, { kind: 'similar', names: [this.names.get(owner)], artist: track.artist });
+    return this.trackRound(answer, options, media, { kind: 'similar', ...this.credit([owner]), artist: track.artist });
   }
 
   /** Три неверных варианта: сначала разные артисты, повторы артиста только если не хватает. */
@@ -460,6 +484,9 @@ export class Room {
         host: q.id === this.hostId,
         online: Boolean(q.send),
         likes: q.likes.size,
+        guest: q.guest,
+        artists: q.artists.size,
+        avatar: q.avatar,
         score: q.score,
         answered: r?.answers.has(q.id) ?? false,
         gained: open ? (q.gained ?? 0) : null,

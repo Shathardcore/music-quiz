@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanTitle, trackKey } from '../js/music.js';
-import { Room, sanitizeLikes } from '../js/game.js';
+import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { toTracks } from '../js/spotify.js';
 
 const tracks = (prefix, n) => Array.from({ length: n }, (_, i) => ({ title: `${prefix} song ${i}`, artist: `${prefix} artist ${i}` }));
@@ -146,11 +146,11 @@ test('лайки из ответа Spotify', () => {
   assert.equal(clean.isrc, null);
 });
 
-test('в комнату помещается шесть человек', async (t) => {
+test('в комнату помещается восемь человек', async (t) => {
   const { client } = await setup(t);
   const a = await client('p0');
-  for (let i = 1; i < 6; i++) await client(`p${i}`, a.last.code);
-  const extra = await client('p6', a.last.code);
+  for (let i = 1; i < 8; i++) await client(`p${i}`, a.last.code);
+  const extra = await client('p8', a.last.code);
   assert.equal(extra.joined, null);
 });
 
@@ -242,4 +242,31 @@ test('в комнате с друзьями раунд нельзя пропус
   assert.equal(a.last.phase, 'reveal');
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(a.last.phase, 'reveal');
+});
+
+test('гость с любимыми артистами', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna', '', answerWith(0));
+  const b = await client('boris', '', answerWith(0));
+  const g = await client('gleb', '', answerWith(0));
+  a.send({ type: 'likes', tracks: [...tracks('anna', 1), { title: 'Rare', artist: 'Queen' }] });
+  b.send({ type: 'likes', tracks: tracks('boris', 1) });
+  g.send({ type: 'likes', guest: true, artists: ['queen'], avatar: 3, tracks: [{ title: 'Hit', artist: 'Queen' }] });
+  a.send({ type: 'settings', mode: 'whose', rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  const gleb = end.players.find((p) => p.name === 'gleb');
+  assert.deepEqual([gleb.guest, gleb.artists, gleb.avatar], [true, 1, 3]);
+  const round = (title) => a.all.find((m) => m.phase === 'reveal' && m.round.answer.title === title).round;
+  assert.deepEqual([round('Hit').origin.names, round('Hit').origin.fans], [[], ['gleb']]);
+  // Queen из лайков Анны это и музыка гостя, который назвал Queen любимой группой.
+  assert.deepEqual(round('Rare').correct, [0, 2]);
+  assert.deepEqual([round('Rare').origin.names, round('Rare').origin.fans], [['anna'], ['gleb']]);
+});
+
+test('аватарки только из списка или с серверов Spotify', () => {
+  assert.equal(sanitizeAvatar(0), 0);
+  assert.equal(sanitizeAvatar(12), null);
+  assert.equal(sanitizeAvatar('https://i.scdn.co/image/abc'), 'https://i.scdn.co/image/abc');
+  for (const bad of ['http://i.scdn.co/a', 'https://evil.com/i.scdn.co/', 'https://evilscdn.co/a', 'https://scdn.co.evil.com/a', 'javascript:1', {}, null]) assert.equal(sanitizeAvatar(bad), null);
 });

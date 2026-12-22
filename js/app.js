@@ -1,21 +1,23 @@
+import { CAT_NAMES, catSvg } from './cats.js';
 import { CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
+import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
-import { SpotifyError, fetchLikes, finishLogin, forgetSession, hasSession, login, saveTrack } from './spotify.js';
+import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, saveTrack } from './spotify.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
 const MODES = {
-  liked: ['Лайкнутые', 'Угадай трек. Играют ваши лайки из общего пула.'],
-  hard: ['Лайкнутые hard', 'Играют ваши лайки, а варианты ответа почти все того же артиста.'],
-  similar: ['Похожие', 'Угадай трек. Играют похожие артисты, которых никто из вас не лайкал.'],
+  liked: ['Лайкнутые', 'Угадай трек. Играет музыка всех игроков.'],
+  hard: ['Лайкнутые hard', 'Играет ваша музыка, а варианты ответа почти все того же артиста.'],
+  similar: ['Похожие', 'Угадай трек. Играют похожие артисты, которых нет ни у кого из вас.'],
   notes: ['С трёх нот', 'Сначала звучит одна секунда, потом две, четыре и восемь.'],
-  whose: ['Чей лайк', 'Трек виден сразу. Угадай, кто из вас его лайкнул. Нужны трое.'],
+  whose: ['Чей лайк', 'Трек виден сразу. Угадай, чей он. Нужны трое.'],
 };
 const SOLO_ABOUT = {
-  liked: 'Угадай трек из своих лайков.',
-  hard: 'Играют твои лайки, а варианты ответа почти все того же артиста.',
-  similar: 'Играют похожие артисты, которых нет в твоих лайках.',
+  liked: 'Угадай трек из своей музыки.',
+  hard: 'Играет твоя музыка, а варианты ответа почти все того же артиста.',
+  similar: 'Играют похожие артисты, которых у тебя нет.',
   notes: MODES.notes[1],
 };
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
@@ -106,6 +108,7 @@ function loadAudio(n, url) {
   };
   audio.src = url;
   audio.load();
+  setTimeout(ready, 2500); // iPhone может не загружать звук заранее, не держим из-за него остальных
 }
 
 function playAudio() {
@@ -153,7 +156,27 @@ function soundButton(show) {
 
 let link = null; // {send, close}
 let state = null;
-let likes = hasSession() ? store.get('likes') : null; // null: нужно войти через Spotify
+let likes = hasSession() ? store.get('likes') : null; // null: не вошёл через Spotify
+let visitor = likes ? null : store.get('guest'); // гость без Spotify: {artists: [{id, name, picture}], tracks}
+let photo = likes ? store.get('photo') : null; // фото профиля Spotify
+
+const myCat = () => store.get('cat');
+const myAvatar = () => photo ?? myCat();
+const introduce = () => send({ type: 'likes', tracks: likes ?? visitor.tracks, guest: !likes, artists: likes ? [] : visitor.artists.map((a) => a.name), avatar: myAvatar() });
+
+/** Ссылка на фото со временем устаревает, поэтому берём свежую при каждом запуске. Без фото остаётся котёнок. */
+async function refreshPhoto() {
+  if (!likes) return;
+  const fresh = await fetchPhoto(CLIENT_ID).catch(() => photo);
+  if (fresh === photo || !likes) return;
+  photo = fresh;
+  store.set('photo', photo);
+  if (link) introduce();
+  else {
+    app.querySelector('[data-me]')?.replaceWith(meButton());
+    app.querySelector('.cats')?.toggleAttribute('hidden', true);
+  }
+}
 
 const send = (msg) => link?.send(msg);
 const invitedTo = () => location.hash.slice(1).toUpperCase();
@@ -172,14 +195,20 @@ function enter(connect, name, code = '') {
       if (first || again) {
         first = false;
         setHash(next.code);
-        navigator.wakeLock?.request('screen').catch(() => {}); // телефон ведущего не должен заснуть
-        queueMicrotask(() => send({ type: 'likes', tracks: likes }));
+        keepAwake();
+        queueMicrotask(introduce);
       }
     },
     lost: () => toast('Связь пропала, подключаюсь снова...'),
     error: leave,
   });
 }
+
+/** Телефон ведущего не должен заснуть. Браузер снимает запрет, когда вкладку прячут, поэтому просим его снова. */
+function keepAwake() {
+  if (link && document.visibilityState === 'visible') navigator.wakeLock?.request('screen').catch(() => {});
+}
+document.addEventListener('visibilitychange', keepAwake);
 
 function leave(text) {
   link?.close();
@@ -210,7 +239,7 @@ function intro(...content) {
   clearInterval(ticker);
   app.replaceChildren(el('section.home',
     el('div.stack',
-      el('div', el('h1', 'Чей лайк?'), el('p.lead', 'Музыкальная викторина по вашим лайкам из Spotify. Кто быстрее узнал трек, тот и забрал очки.')),
+      el('div', el('h1', 'Чей лайк?'), el('p.lead', 'Музыкальная викторина по вашим любимым трекам. Кто быстрее узнал трек, тот и забрал очки.')),
       content),
     el('div.still', { 'aria-hidden': 'true' }, disc(el('span.big', '33')), cassette())));
 }
@@ -227,7 +256,120 @@ function loginScreen(error) {
   intro(el('div.form',
     error && el('p.notice', { role: 'alert' }, error),
     el('button.btn', { type: 'button', onclick: startLogin }, 'Войти через Spotify'),
-    el('p', 'Игра прочитает список твоих лайков. Добавит в него трек, только если ты сам нажмёшь «Лайкнуть».')));
+    el('button.btn.light', { type: 'button', onclick: guestScreen }, 'Играть гостем'),
+    el('p', 'Через Spotify играют твои лайки. Гостю вход не нужен: назови до пяти любимых артистов.')), installHint());
+}
+
+/** Гость называет от одного до пяти артистов, их популярные треки идут в общий пул. */
+function guestScreen() {
+  const music = createMusic();
+  let chosen = [...(visitor?.artists ?? [])];
+  let asked = 0;
+  let timer;
+  const input = el('input', { type: 'search', placeholder: 'Начни писать имя', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search', oninput: () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 300);
+  } });
+  const found = el('div.found', { 'aria-live': 'polite' });
+  const chips = el('div.chips');
+  const label = el('span');
+  const done = el('button.btn', { type: 'button', onclick: finish }, 'Готово');
+  const portrait = (a) => el('img', { src: a.picture, alt: '', width: 40, height: 40 });
+
+  function draw() {
+    label.textContent = `Любимые артисты: ${chosen.length} из 5`;
+    chips.replaceChildren(...chosen.map((a) => el('button.chip', { type: 'button', 'aria-label': `Убрать: ${a.name}`, onclick: () => {
+      chosen = chosen.filter((c) => c !== a);
+      draw();
+    } }, portrait(a), a.name, el('span', { 'aria-hidden': 'true' }, '×'))));
+    input.disabled = chosen.length >= 5;
+    done.disabled = !chosen.length;
+  }
+  async function search() {
+    const n = ++asked;
+    const query = input.value.trim();
+    const list = query ? await music.findArtists(query).catch(() => null) : [];
+    if (n !== asked) return; // ответ на уже исправленный запрос
+    const fresh = list?.filter((a) => !chosen.some((c) => c.id === a.id));
+    found.replaceChildren(...(!fresh ? [el('p', 'Поиск не отвечает. Проверь интернет и попробуй ещё раз.')]
+      : query && !fresh.length ? [el('p', 'Никого не нашлось.')]
+        : fresh.map((a) => el('button', { type: 'button', onclick: () => {
+          chosen.push(a);
+          input.value = '';
+          asked++;
+          found.replaceChildren();
+          draw();
+          input.focus();
+        } }, portrait(a), a.name))));
+  }
+  async function finish() {
+    done.disabled = true;
+    done.textContent = 'Собираю треки';
+    const lists = await Promise.all(chosen.map((a) => music.artistTracks(a).catch(() => null)));
+    if (lists.includes(null) || !lists.flat().length) {
+      done.textContent = 'Готово';
+      done.disabled = false;
+      toast('Не получилось загрузить треки. Попробуй ещё раз.');
+      return;
+    }
+    visitor = { artists: chosen, tracks: lists.flat() };
+    store.set('guest', visitor);
+    home();
+  }
+  draw();
+  intro(el('div.form.guest', el('label.field', label, input), found, chips,
+    el('div.row', done, el('button.link', { type: 'button', onclick: () => home() }, 'Назад'))));
+}
+
+/** Своя аватарка у поля имени. Без фото из Spotify по ней открывается выбор котёнка. */
+function meButton() {
+  if (myCat() === null) store.set('cat', Math.floor(Math.random() * CAT_NAMES.length));
+  const face = avatar({ name: '', color: 0, avatar: myAvatar() });
+  if (photo) return el('span.face', { 'data-me': '' }, face);
+  return el('button.face', { type: 'button', 'data-me': '', 'aria-label': 'Выбрать котёнка', 'aria-expanded': 'false', onclick: (e) => {
+    const box = app.querySelector('.cats');
+    box.hidden = !box.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
+  } }, face);
+}
+
+function catPicker(open) {
+  return el('div.cats', { hidden: !open, role: 'group', 'aria-label': 'Котёнок' }, CAT_NAMES.map((name, i) => el('button', { type: 'button', title: name, 'aria-label': name, 'aria-pressed': String(myCat() === i), onclick: (e) => {
+    store.set('cat', i);
+    for (const b of app.querySelectorAll('.cats button')) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+    app.querySelector('[data-me] .ava').replaceWith(avatar({ name: '', color: 0, avatar: i }));
+  } }, avatar({ name, color: i % 8, avatar: i }))));
+}
+
+// Установка приложением: Chrome и Edge присылают событие, на iPhone это делают через меню «Поделиться».
+let installEvent = null;
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvent = e;
+  app.querySelector('[data-install]')?.replaceWith(installHint());
+});
+addEventListener('appinstalled', () => {
+  installEvent = null;
+  app.querySelector('[data-install]')?.replaceWith(installHint());
+});
+
+function installHint() {
+  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !isApple) });
+  if (box.hidden) return box;
+  const steps = el('p.notice', { hidden: true }, 'Нажми «Поделиться» в браузере, потом «На экран „Домой“». В приложении нужно будет войти ещё раз.');
+  box.append(el('button.link', { type: 'button', onclick: async () => {
+    if (!installEvent) {
+      steps.hidden = !steps.hidden;
+      return;
+    }
+    installEvent.prompt();
+    await installEvent.userChoice;
+    installEvent = null; // одно событие работает один раз
+    box.replaceWith(installHint());
+  } }, 'Установить как приложение'), steps);
+  return box;
 }
 
 async function callback() {
@@ -242,18 +384,21 @@ async function callback() {
   try {
     likes = await fetchLikes(token, (n) => (progress.textContent = `Загружаю лайки: ${n}`));
     store.set('likes', likes);
+    visitor = null;
     home();
+    refreshPhoto();
   } catch (e) {
     loginScreen(e instanceof SpotifyError ? e.message : 'Не получилось загрузить лайки. Попробуй ещё раз.');
   }
 }
 
 function home() {
-  if (!likes) {
+  if (!likes && !visitor) {
     loginScreen();
     return;
   }
   const invited = invitedTo();
+  const newcomer = visitor && myCat() === null;
   const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
   const code = el('input', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
   const go = (create) => {
@@ -277,18 +422,24 @@ function home() {
   const joinRow = el('div.row', el('label.field', 'Код комнаты', code), join);
   const logout = () => {
     likes = null;
+    visitor = null;
+    photo = null;
     try {
-      localStorage.removeItem('likes');
+      for (const key of ['likes', 'guest', 'photo']) localStorage.removeItem(key);
       forgetSession();
     } catch { /* приватный режим */ }
     loginScreen();
   };
   intro(
-    el('form.form', el('label.field', 'Как тебя зовут', name), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
-    el('div.row',
+    el('form.form', el('div.whoami', meButton(), el('label.field', 'Как тебя зовут', name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
+    visitor ? el('div.row',
+      el('span', `Любимые артисты: ${visitor.artists.map((a) => a.name).join(', ')}.`),
+      el('button.link', { type: 'button', onclick: guestScreen }, 'Изменить'),
+      el('button.link', { type: 'button', onclick: startLogin }, 'Войти через Spotify')) : el('div.row',
       el('span', likes.length ? `Из Spotify: ${plural(likes.length, 'трек', 'трека', 'треков')}.` : 'В Spotify нет лайков, но угадывать можно.'),
       el('button.link', { type: 'button', onclick: startLogin }, 'Обновить лайки'),
-      el('button.link', { type: 'button', onclick: logout }, 'Выйти')));
+      el('button.link', { type: 'button', onclick: logout }, 'Выйти')),
+    installHint());
 }
 
 /** Механический счётчик, как на кассетной деке. */
@@ -336,12 +487,17 @@ function render() {
     clearInterval(ticker);
     if (state.phase !== 'play') stopSnippets();
     if (state.phase === 'loading') toastBox.textContent = '';
+    if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0); // после таблицы внизу снова показываем вопрос
   }
   ({ lobby, loading, play: round, reveal: round, final })[state.phase](fresh);
 }
 
 async function copyInvite() {
   const url = `${location.origin}${location.pathname}#${state.code}`;
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    navigator.share({ title: 'Чей лайк?', text: 'Заходи в музыкальную викторину', url }).catch(() => {}); // игрок закрыл меню
+    return;
+  }
   try {
     await navigator.clipboard.writeText(url);
     toast('Ссылка скопирована.');
@@ -362,7 +518,7 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       el('p.notice', { 'data-notice': '' }),
-      state.solo ? el('section.invite', el('p.big.solo', 'Игра одному'), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, 'На главную')) : el('section.invite', el('div', el('p', 'Код комнаты'), el('p.big', state.code)), el('button.btn.light', { type: 'button', onclick: copyInvite }, 'Скопировать приглашение')),
+      state.solo ? el('section.invite', el('p.big.solo', 'Игра одному'), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, 'На главную')) : el('section.invite', el('div', el('p', 'Код комнаты'), el('p.big', state.code)), el('button.btn.light', { type: 'button', onclick: copyInvite }, 'Пригласить друзей')),
       el('div.lobby',
         el('section.panel',
             el('h2', 'Что играем'),
@@ -394,8 +550,8 @@ function lobby(fresh) {
     return;
   }
   $('[data-people]').replaceChildren(
-    ...state.players.map((p) => el('li', avatar(p), el('span.who', nameOf(p), p.host && el('small', 'ведущий')), el('span.num', p.likes ? plural(p.likes, 'трек', 'трека', 'треков') : 'без лайков'))),
-    ...Array.from({ length: Math.max(0, 6 - state.players.length) }, () => el('li.empty', el('span.ava'), 'Свободное место')));
+    ...state.players.map((p) => el('li', avatar(p), el('span.who', nameOf(p), (p.host || p.guest) && el('small', [p.host && 'ведущий', p.guest && 'гость'].filter(Boolean).join(', '))), el('span.num', p.guest ? plural(p.artists, 'артист', 'артиста', 'артистов') : p.likes ? plural(p.likes, 'трек', 'трека', 'треков') : 'без лайков'))),
+    state.players.length < 8 ? el('li.empty', el('span.ava'), `Ещё ${plural(8 - state.players.length, 'место', 'места', 'мест')}`) : '');
 }
 
 // Рекорды одиночной игры: свои для каждого режима, числа раундов и секунд.
@@ -403,7 +559,14 @@ const recordKey = (mode) => `${mode}:${state.settings.rounds}:${state.settings.s
 const record = (mode) => store.get('records')?.[recordKey(mode)] ?? 0;
 
 const nameOf = (p) => p.name + (p.id === state.me ? ' (ты)' : '');
-const avatar = (p) => el(`span.ava.c${p.color}`, { 'aria-hidden': 'true' }, [...p.name][0]?.toUpperCase() ?? '?');
+function avatar(p) {
+  const face = el(`span.ava.c${p.color}`, { 'aria-hidden': 'true' });
+  const letter = () => face.replaceChildren([...p.name][0]?.toUpperCase() ?? '?');
+  if (typeof p.avatar === 'number') face.innerHTML = catSvg(p.avatar);
+  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', referrerpolicy: 'no-referrer', onerror: letter }));
+  else letter();
+  return face;
+}
 const seconds = (ms) => `${(ms / 1000).toFixed(1).replace('.', ',')} с`;
 
 function disc(inner, ring) {
@@ -422,7 +585,7 @@ function countdownRing(leftMs) {
   return box.firstChild;
 }
 
-const MARKS = { right: 'угадано', wrong: 'мимо', none: 'без ответа', own: 'свой лайк' };
+const MARKS = { right: 'угадано', wrong: 'мимо', none: 'без ответа', own: 'своя музыка' };
 
 function playerNote(p) {
   if (!p.online) return 'не в сети';
@@ -502,7 +665,7 @@ function likeButton(track) {
       likedNow.add(key);
       likes.push({ title: track.title, artist: track.artist, isrc: track.isrc, id });
       store.set('likes', likes);
-      send({ type: 'likes', tracks: likes });
+      introduce();
       show('В твоих лайках', true);
     } catch (e) {
       show('Лайкнуть', false);
@@ -535,16 +698,15 @@ function verdict() {
   return r.correct.includes(r.mine) ? (multiplier > 1 ? `Точно! ${base} × ${multiplier} = ${gained}` : `Точно! +${gained}`) : 'Мимо';
 }
 
-function originText({ kind, names, artist }) {
-  if (state.solo) return kind === 'similar' ? `Похоже на ${artist} из твоих лайков` : '';
-  const who = names.filter(Boolean).join(', ');
-  if (kind !== 'similar') return who ? `В лайках: ${who}` : '';
-  return who ? `Похоже на ${artist} из лайков: ${who}` : `Похоже на ${artist}`;
+function originText({ kind, names, fans, artist }) {
+  if (state.solo) return kind === 'similar' ? `Похоже на ${artist} из твоей музыки` : '';
+  if (kind === 'similar') return `Похоже на ${artist}. Выбор игрока: ${[...names, ...fans].join(', ')}`;
+  return [names.length && `В лайках: ${names.join(', ')}`, fans.length && `Любимый артист: ${fans.join(', ')}`].filter(Boolean).join('. ');
 }
 
 function question(r) {
-  if (r.bluff) return [el('p.big', 'Это твой лайк'), el('p', 'Не выдай себя: нажми любой вариант. Чем больше игроков ошибётся, тем больше очков, до 100.')];
-  if (r.kind === 'whose') return [el('p.big', 'Кто это лайкнул?')];
+  if (r.bluff) return [el('p.big', likes ? 'Это твой лайк' : 'Это твой артист'), el('p', 'Нажми любой вариант. Чем больше игроков ошибётся, тем больше очков, до 100.')];
+  if (r.kind === 'whose') return [el('p.big', state.players.some((p) => p.guest) ? 'Чья это музыка?' : 'Кто это лайкнул?')];
   if (r.kind === 'notes') return [el('p.big', 'Что играет?'), el('p', 'Отрывок повторится четыре раза, каждый раз дольше.')];
   return [el('p.big', 'Что играет?')];
 }
@@ -568,12 +730,12 @@ function round(fresh) {
     const label = playing ? count : track.cover ? el('img', { src: track.cover, alt: '' }) : el('span.big', '♪');
     gameScreen(
       disc(label, playing ? countdownRing(r.leftMs) : null),
-      track && [trackLines(track), !playing && likeButton(track)],
+      track && [trackLines(track), !playing && likes && likeButton(track)],
       [
         el('div.verdict', { 'aria-live': 'polite' },
           playing ? question(r) : [el('p.big', verdict()), el('p', originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, 'Включить звук')),
-        el('div.answers', r.options.map(answerButton)),
+        el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, state.n < state.settings.rounds ? 'Дальше' : 'К итогам'),
       ]);
     if (playing) {
@@ -603,7 +765,7 @@ function round(fresh) {
     b.classList.toggle('right', right);
     b.classList.toggle('faded', !playing && !right && r.mine !== i);
     const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
-    b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span.pick-chip', avatar(p), p.name)));
+    b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span.pick-chip', avatar(p), el('span', p.name))));
   });
   app.querySelector('[data-board]').replaceChildren(standings());
 }
@@ -629,7 +791,7 @@ function final(fresh) {
 }
 
 const playedList = () => state.history?.length > 0 && el('div.stack', el('h2', 'Что играло'), el('ol.played', state.history.map((t) =>
-  el('li', t.cover ? el('img', { src: t.cover, alt: '', loading: 'lazy' }) : el('span.nocover', '♪'), trackLines(t), likeButton(t)))));
+  el('li', t.cover ? el('img', { src: t.cover, alt: '', loading: 'lazy' }) : el('span.nocover', '♪'), trackLines(t), likes && likeButton(t)))));
 
 function soloFinal() {
   const [{ score, stats }] = state.players;
@@ -655,7 +817,7 @@ function soloFinal() {
     playedList()));
 }
 
-// Цифры 1–6 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
+// Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
 addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.repeat && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button')) {
     tick();
@@ -663,7 +825,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || state?.phase !== 'play') return;
-  if (/^[1-6]$/.test(e.key)) {
+  if (/^[1-8]$/.test(e.key)) {
     const b = app.querySelectorAll('.answer')[Number(e.key) - 1];
     if (b && !b.disabled) tick();
     b?.click();
@@ -673,7 +835,10 @@ addEventListener('keydown', (e) => {
 async function boot() {
   const query = new URLSearchParams(location.search);
   if (query.has('code') || query.has('error')) await callback();
-  else home();
+  else {
+    home();
+    refreshPhoto();
+  }
 }
 
 boot();

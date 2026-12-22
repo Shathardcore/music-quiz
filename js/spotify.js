@@ -128,6 +128,13 @@ export async function saveTrack(clientId, { id, isrc, title, artist }) {
   return found;
 }
 
+/** Адрес фото профиля или null, если его нет. */
+export async function fetchPhoto(clientId) {
+  const { images = [] } = await api(await freshToken(clientId), '/me');
+  const bySize = [...images].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
+  return (bySize.find((i) => i.width >= 100) ?? bySize.at(-1))?.url ?? null;
+}
+
 /** Лайки игрока. Если их больше тысячи, берёт случайные страницы со всей медиатеки. */
 export async function fetchLikes(token, onProgress = () => {}) {
   const page = (n) => api(token, `/me/tracks?limit=${PAGE}&offset=${n * PAGE}`);
