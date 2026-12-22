@@ -1,5 +1,5 @@
 import { CAT_COUNT, catSvg } from './cats.js';
-import { CLIENT_ID } from './config.js';
+import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
@@ -7,6 +7,7 @@ import { createMusic } from './music.js';
 import { guest, host, solo } from './net.js';
 import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
+import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
@@ -160,12 +161,20 @@ let link = null; // {send, close}
 let state = null;
 let catalog = []; // режим «По памяти»: треки для подсказок
 let likes = hasSession() ? store.get('likes') : null; // null: не вошёл через Spotify
-let visitor = likes ? null : store.get('guest'); // гость без Spotify: {artists: [{id, name, picture}], tracks}
+let tube = youtube.savedLikes(); // лайки YouTube Music, null: не вошёл через Google
+const member = () => Boolean(likes || tube);
+let visitor = member() ? null : store.get('guest'); // гость без входа: {artists: [{id, name, picture}], tracks}
 let photo = likes ? store.get('photo') : null; // фото профиля Spotify
 
 const myCat = () => store.get('cat');
 const myAvatar = () => photo ?? myCat();
-const introduce = () => send({ type: 'likes', tracks: likes ?? visitor.tracks, guest: !likes, artists: likes ? [] : visitor.artists.map((a) => a.name), avatar: myAvatar() });
+const introduce = () => send({
+  type: 'likes',
+  tracks: member() ? [...(tube ?? []), ...(likes ?? [])] : visitor.tracks, // при повторе остаётся трек Spotify: у него точный код записи
+  guest: !member(),
+  artists: member() ? [] : visitor.artists.map((a) => a.name),
+  avatar: myAvatar(),
+});
 
 /** Ссылка на фото со временем устаревает, поэтому берём свежую при каждом запуске. Без фото остаётся котёнок. */
 async function refreshPhoto() {
@@ -190,7 +199,7 @@ async function addArtists() {
       if (!likes || !fresh.length) return;
       likes = fresh;
       store.set('likes', likes);
-    } else if (!likes && old(visitor?.tracks)) {
+    } else if (!member() && old(visitor?.tracks)) {
       const before = visitor;
       const music = createMusic();
       const lists = await Promise.all(before.artists.map((a) => music.artistTracks(a)));
@@ -331,6 +340,28 @@ function startLogin() {
   login(CLIENT_ID, invitedTo()).catch(() => toast(t('loginNotOpened')));
 }
 
+function startYoutube() {
+  try {
+    youtube.login(GOOGLE_CLIENT_ID, invitedTo());
+  } catch {
+    toast(t('loginNotOpened'));
+  }
+}
+
+/** Правила YouTube: лайки видит только сам игрок, если он явно не разрешил показать их другим. */
+function youtubeConsent() {
+  redraw = youtubeConsent;
+  const link = (href, text) => el('a.link', { href, target: '_blank', rel: 'noopener' }, text);
+  intro(el('div.form',
+    el('p.notice', t('youtubeConsent')),
+    el('button.btn', { type: 'button', onclick: startYoutube }, t('youtubeAgree')),
+    el('button.btn.light', { type: 'button', onclick: () => home() }, t('back')),
+    el('div.row',
+      link('https://www.youtube.com/t/terms', t('youtubeTerms')),
+      link('https://policies.google.com/privacy', t('googlePrivacy')),
+      link(`privacy.html#${getLang()}`, t('gamePrivacy')))));
+}
+
 function loginScreen(error) {
   redraw = () => loginScreen(error);
   if (!CLIENT_ID) {
@@ -340,6 +371,7 @@ function loginScreen(error) {
   intro(el('div.form',
     error && el('p.notice', { role: 'alert' }, error),
     el('button.btn', { type: 'button', onclick: startLogin }, t('spotifyLogin')),
+    GOOGLE_CLIENT_ID && el('button.btn', { type: 'button', onclick: youtubeConsent }, t('youtubeLogin')),
     el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest'))), installHint());
 }
 
@@ -456,28 +488,49 @@ function installHint() {
   return box;
 }
 
-async function callback() {
-  const { returnTo, token, error } = await finishLogin(CLIENT_ID, new URLSearchParams(location.search));
+async function callback(fromGoogle) {
+  const { returnTo, token, error } = fromGoogle ? youtube.finishLogin(location.hash) : await finishLogin(CLIENT_ID, new URLSearchParams(location.search));
   setHash(returnTo); // код входа не остаётся в адресе и истории
+  const failed = (text) => {
+    if (!member() && !visitor) {
+      loginScreen(text);
+      return;
+    }
+    home(); // второй сервис не подключился, прежняя музыка остаётся
+    toast(text);
+  };
   if (error) {
-    loginScreen(error);
+    failed(error);
     return;
   }
   const progress = el('p.big', t('loadingLikes', { n: 0 }));
+  const count = (n) => (progress.textContent = t('loadingLikes', { n }));
   intro(progress);
   try {
-    likes = await fetchLikes(token, (n) => (progress.textContent = t('loadingLikes', { n })));
-    store.set('likes', likes);
+    if (fromGoogle) {
+      const tracks = await youtube.fetchLikes(token, count);
+      if (!tracks.length) {
+        youtube.forget();
+        tube = null;
+        failed(t('youtubeEmpty'));
+        return;
+      }
+      tube = tracks;
+      youtube.saveLikes(tracks);
+    } else {
+      likes = await fetchLikes(token, count);
+      store.set('likes', likes);
+    }
     visitor = null;
     home();
     refreshPhoto();
   } catch (e) {
-    loginScreen(e instanceof SpotifyError ? e.message : t('likesFailed'));
+    failed(e instanceof SpotifyError || e instanceof youtube.YoutubeError ? e.message : t('likesFailed'));
   }
 }
 
 function home() {
-  if (!likes && !visitor) {
+  if (!member() && !visitor) {
     loginScreen();
     return;
   }
@@ -485,7 +538,7 @@ function home() {
   const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка и логотип не стирают имя
   if (typed) store.set('name', typed);
   const invited = invitedTo();
-  const newcomer = visitor && myCat() === null;
+  const newcomer = !likes && myCat() === null;
   const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
   const code = el('input', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
   const go = (create) => {
@@ -507,25 +560,31 @@ function home() {
   const create = el(invited ? 'button.link' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
   const alone = el(invited ? 'button.link' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
   const joinRow = el('div.row', el('label.field', t('roomCode'), code), join);
-  const logout = () => {
+  const leaveSpotify = () => {
     likes = null;
-    visitor = null;
     photo = null;
     try {
       for (const key of ['likes', 'guest', 'photo']) localStorage.removeItem(key);
       forgetSession();
     } catch { /* приватный режим */ }
-    loginScreen();
+    home();
   };
+  const leaveYoutube = () => {
+    tube = null;
+    youtube.forget();
+    home();
+  };
+  const button = (text, onclick) => el('button.link', { type: 'button', onclick }, text);
+  const addYoutube = GOOGLE_CLIENT_ID && !tube && button(t('youtubeLogin'), youtubeConsent);
+  const source = (text, refresh, logout) => el('div.row', el('span', text), button(t('refresh'), refresh), button(t('logout'), logout));
   intro(
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
-    visitor ? el('div.row',
+    visitor && el('div.row',
       el('span', visitor.artists.map((a) => a.name).join(', ')),
-      el('button.link', { type: 'button', onclick: () => guestScreen() }, t('edit')),
-      el('button.link', { type: 'button', onclick: startLogin }, t('spotifyLogin'))) : el('div.row',
-      el('span', t('fromSpotify', { n: likes.length })),
-      el('button.link', { type: 'button', onclick: startLogin }, t('refresh')),
-      el('button.link', { type: 'button', onclick: logout }, t('logout'))),
+      button(t('edit'), () => guestScreen())),
+    likes && source(t('fromSpotify', { n: likes.length }), startLogin, leaveSpotify),
+    tube && source(t('fromYoutube', { n: tube.length }), startYoutube, leaveYoutube),
+    (!likes || addYoutube) && el('div.row', !likes && button(t('spotifyLogin'), startLogin), addYoutube),
     installHint());
 }
 
@@ -869,7 +928,7 @@ function originText({ kind, names, fans, artist }) {
 
 function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
-  if (r.bluff) return [el('p.big', t(likes ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
+  if (r.bluff) return [el('p.big', t(member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest) ? 'whoseMusic' : 'whoLiked'))];
   return [el('p.big', t('whatPlays'))];
 }
@@ -1060,7 +1119,8 @@ addEventListener('keydown', (e) => {
 
 async function boot() {
   const query = new URLSearchParams(location.search);
-  if (query.has('code') || query.has('error')) await callback();
+  if (youtube.isReturn(location.hash)) await callback(true);
+  else if (query.has('code') || query.has('error')) await callback(false);
   else {
     home();
     await refreshPhoto(); // по очереди, чтобы не обновлять ключ Spotify дважды сразу

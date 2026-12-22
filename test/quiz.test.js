@@ -5,6 +5,7 @@ import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { toTracks } from '../js/spotify.js';
+import { isReturn, toTracks as fromYoutube } from '../js/youtube.js';
 
 const tracks = (prefix, n) => Array.from({ length: n }, (_, i) => ({ title: `${prefix} song ${i}`, artist: `${prefix} artist ${i}` }));
 
@@ -149,6 +150,21 @@ test('лайки из ответа Spotify', () => {
   assert.deepEqual([duet.artist, duet.artists], ['b', 'b, c']);
   const [clean] = sanitizeLikes([{ title: 'a', artist: 'b', isrc: '../search?q=1' }]).values();
   assert.equal(clean.isrc, null);
+});
+
+test('лайки из ответа YouTube', () => {
+  const song = (title, channel, description = '') => ({ kind: 'youtube#playlistItem', snippet: { title, channelTitle: 'Хозяин плейлиста', videoOwnerChannelTitle: channel, description } });
+  const read = (...args) => fromYoutube([song(...args)]).map((t) => [t.title, t.artist, t.artists].join(' / '))[0];
+  assert.equal(read('One Kiss', 'Calvin Harris - Topic', 'Provided to YouTube by Columbia\n\nOne Kiss · Calvin Harris · Dua Lipa\n\nOne Kiss'), 'One Kiss / Calvin Harris / Calvin Harris, Dua Lipa');
+  assert.equal(read('Кукушка', 'Кино - Topic'), 'Кукушка / Кино / Кино');
+  assert.equal(read('Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)', 'Rick Astley'), 'Never Gonna Give You Up / Rick Astley / Rick Astley');
+  assert.equal(read('Eminem - Love The Way You Lie ft. Rihanna', 'EminemVEVO'), 'Love The Way You Lie / Eminem / Eminem, Rihanna');
+  assert.equal(read('Blank Space', 'TaylorSwiftVEVO'), 'Blank Space / Taylor Swift / Taylor Swift');
+  assert.equal(read('Song (feat. B) [Official Audio]', 'A'), 'Song / A / A, B');
+  assert.equal(read('Billie Jean (Live)', 'Michael Jackson'), 'Billie Jean (Live) / Michael Jackson / Michael Jackson');
+  assert.equal(read('Океан Ельзи - Обійми [official video]', 'Okean Elzy Official'), 'Обійми / Океан Ельзи / Океан Ельзи');
+  assert.equal(read('Deleted video', undefined), undefined);
+  assert.deepEqual(['#ABC12', '', '#access_token=x&state=y', '#error=access_denied&state=y'].map(isReturn), [false, false, true, true]);
 });
 
 test('в комнату помещается восемь человек', async (t) => {
