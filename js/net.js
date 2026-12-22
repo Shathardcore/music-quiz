@@ -4,6 +4,7 @@ import { Room } from './game.js';
 import { t } from './i18n.js';
 import { createMusic } from './music.js';
 import { dial, listen } from './relay.js';
+import { cleanGames, dropGame, saveGame } from './save.js';
 
 const PREFIX = 'chey-layk-';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -11,6 +12,8 @@ const PING_MS = 3000;
 const SILENT_MS = 15_000;
 const JOIN_MS = 15_000; // сколько ждать ведущего
 const NOT_FOUND_MS = 4000; // сервер знакомств комнату не знает: столько ещё ждём ответа по запасному пути
+const GIVE_UP_MS = 180_000; // сколько пытаться вернуться после обрыва
+const GOODBYE_MS = 500; // чтобы прощальное сообщение успело уйти
 const RELAY_AFTER_MS = 3000; // сколько есть у прямого соединения, прежде чем включится запасной путь
 const VERSION = new URL(import.meta.url).searchParams.get('v') ?? '';
 // Серверы TURN из настроек PeerJS больше не существуют, поэтому свой список.
@@ -72,8 +75,13 @@ function accept(room, conn, hostId) {
 /** Ведущий и одиночная игра получают сообщения комнаты без сети. */
 const deliver = (on) => (msg) => (msg.type === 'catalog' ? on.catalog(msg.tracks) : on.state(msg));
 
-/** Создаёт комнату. on: {state, catalog, error}. Возвращает {send, close}. */
-export function host({ id, name }, on) {
+/** Снимки игры ведущего уходят в хранилище браузера. */
+const saver = (id, code) => (part, value) => saveGame(id, part, part === 'room' ? { ...value, code, v: VERSION } : value);
+/** Снимок старой версии игры может не подойти к новому коду. */
+export const isUsable = (saved) => saved?.room.v === VERSION;
+
+/** Создаёт комнату или продолжает её из снимка saved. on: {state, catalog, error}. close: ведущий вышел сам, drop: страница закрывается. */
+export function host({ id, name, saved = null }, on) {
   let peer;
   let relay;
   let relayReady = false;
@@ -81,12 +89,14 @@ export function host({ id, name }, on) {
   let closed = false;
   let timer;
   const open = () => {
-    const code = newCode();
+    const code = saved?.room.code ?? newCode();
     const start = () => {
       if (room || closed) return;
       clearTimeout(timer);
-      room = new Room(code, createMusic());
-      room.join({ id, name, send: deliver(on) });
+      room = new Room(code, createMusic(), { save: saver(id, code) });
+      const me = { id, name, send: deliver(on) };
+      if (saved) room.restore(saved.room, saved.pool, me);
+      else room.join(me);
     };
     const connection = (conn) => room && accept(room, conn, id);
     const noPeer = () => {
@@ -96,6 +106,11 @@ export function host({ id, name }, on) {
     };
     relay = listen(code, { ready: () => (relayReady = true), connection });
     timer = setTimeout(noPeer, JOIN_MS);
+    meet(code, start, connection);
+    if (saved) start();
+  };
+  const meet = (code, start, connection) => {
+    if (closed) return;
     try {
       peer = newPeer(PREFIX + code);
     } catch (e) {
@@ -107,7 +122,13 @@ export function host({ id, name }, on) {
     // Сервер знакомств отвалился: сама игра продолжается, но без него не войдут новые игроки.
     peer.on('disconnected', () => setTimeout(() => !closed && !peer.destroyed && peer.reconnect(), 2000));
     peer.on('error', (e) => {
-      if (room || closed || e.type !== 'unavailable-id') return;
+      if (closed || e.type !== 'unavailable-id') return;
+      if (saved) { // сервер знакомств ещё помнит прежнюю вкладку, код менять нельзя
+        peer.destroy();
+        setTimeout(meet, 2000, code, start, connection);
+        return;
+      }
+      if (room) return;
       clearTimeout(timer);
       relay.close();
       relayReady = false;
@@ -115,31 +136,54 @@ export function host({ id, name }, on) {
       open();
     });
   };
+  if (!saved) cleanGames();
   open();
+  const drop = () => {
+    closed = true;
+    clearTimeout(timer);
+    room?.close();
+    relay.close();
+    peer?.destroy();
+  };
   return {
     send: (msg) => room?.handle(id, msg),
+    drop,
     close() {
       closed = true;
-      clearTimeout(timer);
+      room?.dismiss();
       room?.close();
-      relay.close();
-      peer?.destroy();
+      dropGame(id);
+      setTimeout(drop, GOODBYE_MS);
     },
   };
 }
 
 /** Игра одному: та же комната, но без сети и приглашений. */
-export function solo({ id, name }, on) {
-  const room = new Room('', createMusic(), { solo: true });
-  room.join({ id, name, send: deliver(on) });
-  return { send: (msg) => room.handle(id, msg), close: () => room.close() };
+export function solo({ id, name, saved = null }, on) {
+  const room = new Room('', createMusic(), { solo: true, save: saver(id, '') });
+  const me = { id, name, send: deliver(on) };
+  if (saved) room.restore(saved.room, saved.pool, me);
+  else {
+    cleanGames();
+    room.join(me);
+  }
+  const drop = () => room.close();
+  return {
+    send: (msg) => room.handle(id, msg),
+    drop,
+    close() {
+      drop();
+      dropGame(id);
+    },
+  };
 }
 
-/** Входит в чужую комнату и переподключается, если связь прервалась. on: {state, catalog, lost, error}. */
-export function guest({ id, name, code }, on) {
+/** Входит в чужую комнату и переподключается, если связь прервалась. back: игрок уже был в ней. on: {state, catalog, lost, error(текст, why)}. */
+export function guest({ id, name, code, back = false }, on) {
   let conn = null; // выигравшее соединение
   let closed = false;
-  let joined = false;
+  let joined = back;
+  let lostAt = back ? Date.now() : 0; // 0: связь есть
   let attempt = 0;
   let timer;
   let drop = () => {}; // закрывает всё, что открыла текущая попытка
@@ -150,21 +194,39 @@ export function guest({ id, name, code }, on) {
     drop = () => {};
     conn = null;
   };
-  const finish = (reason) => {
-    closed = true;
+  const finish = (reason, why = 'lost') => {
+    end();
     stop();
-    on.error(reason);
+    on.error(reason, why);
   };
-  const retry = (reason, limit = 4) => {
+  const retry = (reason) => {
     if (closed) return;
     stop();
-    if (!joined || attempt >= limit) {
+    if (!joined || (lostAt && Date.now() - lostAt > GIVE_UP_MS)) {
       finish(reason);
       return;
     }
-    if (attempt === 0) on.lost();
-    timer = setTimeout(open, Math.min(8000, 1000 * 2 ** attempt++));
+    if (!lostAt) {
+      lostAt = Date.now();
+      on.lost();
+    }
+    timer = setTimeout(open, Math.min(5000, 1000 * 2 ** attempt++));
   };
+  /** Сеть вернулась или игрок снова открыл вкладку: пробуем сразу и отсчитываем время заново. */
+  const hurry = () => {
+    if (!lostAt || document.visibilityState !== 'visible') return;
+    lostAt = Date.now();
+    attempt = 0;
+    stop();
+    open();
+  };
+  const end = () => {
+    closed = true;
+    removeEventListener('online', hurry);
+    document.removeEventListener('visibilitychange', hurry);
+  };
+  addEventListener('online', hurry);
+  document.addEventListener('visibilitychange', hurry);
 
   /** Одна попытка: прямой путь, а чуть позже и запасной. Остаётся тот, который открылся первым. */
   function open() {
@@ -173,7 +235,7 @@ export function guest({ id, name, code }, on) {
     let peer = null;
     let relayTimer;
     let stopPing = () => {};
-    const fail = (reason, limit) => !over && retry(reason, limit);
+    const fail = (reason) => !over && retry(reason);
     drop = () => {
       over = true;
       clearTimeout(relayTimer);
@@ -196,13 +258,15 @@ export function guest({ id, name, code }, on) {
         if (over || conn !== candidate) return;
         if (msg.type === 'hello') greeted = msg.v === VERSION;
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
-        else if (msg.type === 'replaced') finish(t('otherTab'));
+        else if (msg.type === 'replaced') finish(t('otherTab'), 'replaced');
+        else if (msg.type === 'closed') finish(t('hostLeft'), 'closed');
         else if (msg.type === 'catalog') on.catalog(msg.tracks);
         else if (msg.type === 'state' && !greeted) finish(t('oldVersion')); // у ведущего открыта старая страница
         else if (msg.type === 'state') {
           clearTimeout(timer);
-          const again = attempt > 0 || !joined;
+          const again = lostAt > 0 || !joined;
           joined = true;
+          lostAt = 0;
           attempt = 0;
           on.state(msg, again);
         }
@@ -233,17 +297,15 @@ export function guest({ id, name, code }, on) {
       useRelays();
       if (e.type !== 'peer-unavailable') return;
       clearTimeout(timer);
-      timer = setTimeout(() => fail(t('roomNotFound'), 2), NOT_FOUND_MS);
+      timer = setTimeout(() => fail(t('roomNotFound')), NOT_FOUND_MS);
     });
   }
   open();
   const send = (msg) => conn?.open && conn.send(msg);
-  return {
-    send,
-    close() {
-      send({ type: 'bye' });
-      closed = true;
-      stop();
-    },
+  const close = () => {
+    send({ type: 'bye' });
+    end();
+    stop();
   };
+  return { send, close, drop: close };
 }

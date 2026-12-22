@@ -4,7 +4,8 @@ import { buzz, initFeel, tick, volumeKnob } from './feel.js';
 import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
-import { guest, host, solo } from './net.js';
+import { guest, host, isUsable, solo } from './net.js';
+import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
@@ -53,10 +54,10 @@ function logoButton(spec, svg) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, stay = false) {
   toastBox.textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastBox.textContent = ''), 4500);
+  if (!stay) toastTimer = setTimeout(() => (toastBox.textContent = ''), 4500);
 }
 
 const store = {
@@ -68,14 +69,23 @@ const store = {
   },
 };
 
+let me = null; // id игрока в этой вкладке
+function usePlayer(id) {
+  me = id;
+  try { sessionStorage.setItem('player', id); } catch { /* приватный режим */ }
+}
 function playerId() {
-  let id = null;
-  try { id = sessionStorage.getItem('player'); } catch { /* приватный режим */ }
-  if (!id) {
-    id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    try { sessionStorage.setItem('player', id); } catch { /* приватный режим */ }
-  }
-  return id;
+  try { me ??= sessionStorage.getItem('player'); } catch { /* приватный режим */ }
+  if (!me) usePlayer([...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+  return me;
+}
+/** У копии вкладки тот же sessionStorage. Она становится новым игроком, а не отбирает место у первой. */
+async function settlePlayer() {
+  if (await claim(playerId())) return;
+  dropSeat(me, true);
+  me = null;
+  try { sessionStorage.removeItem('player'); } catch { /* приватный режим */ }
+  await claim(playerId());
 }
 
 // ---------- звук ----------
@@ -157,7 +167,8 @@ function soundButton(show) {
 
 // ---------- связь ----------
 
-let link = null; // {send, close}
+let link = null; // {send, close, drop}
+let seat = null; // место в прошлой игре, куда можно вернуться
 let state = null;
 let catalog = []; // режим «По памяти»: треки для подсказок
 let likes = hasSession() ? store.get('likes') : null; // null: не вошёл через Spotify
@@ -238,17 +249,46 @@ const send = (msg) => link?.send(msg);
 const invitedTo = () => location.hash.slice(1).toUpperCase();
 const setHash = (code) => history.replaceState(null, '', location.pathname + (code ? `#${code}` : ''));
 
+const ROLES = { host, guest, solo };
+
+/** Возвращает на место из прошлой игры. Комната ведущего и игра одному продолжаются из снимка. */
+async function comeBack(old) {
+  unlockAudio(); // до ожиданий, пока браузер помнит нажатие
+  const saved = old.role === 'guest' ? null : await loadGame(old.id);
+  if ((old.role !== 'guest' && !isUsable(saved)) || !await claim(old.id)) {
+    dropSeat(old.id);
+    seat = null;
+    home();
+    toast(t('gameLost'));
+    return;
+  }
+  if (link) return; // двойное нажатие
+  usePlayer(old.id);
+  enter(ROLES[old.role], old.name, old.code, { saved, back: true });
+}
+
 /** connect: host, guest или solo из net.js. */
-function enter(connect, name, code = '') {
+function enter(connect, name, code = '', past = {}) {
   if (name) store.set('name', name);
   unlockAudio();
   redraw = () => intro(el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back')));
   redraw();
   let first = true;
-  link = connect({ id: playerId(), name: name || t('player'), code }, {
+  let seated = 0;
+  const id = playerId();
+  link = connect({ id, name: name || t('player'), code, ...past }, {
     state(next, again) {
       state = next;
+      if (again && !first) { // номер раунда мог остаться прежним, а трек смениться
+        loadedFor = 0;
+        drawn = null;
+        toastBox.textContent = '';
+      }
       render();
+      if (Date.now() - seated > 10_000) {
+        seated = Date.now();
+        saveSeat({ role: Object.keys(ROLES).find((role) => ROLES[role] === connect), id, code: next.code, name });
+      }
       if (first || again) {
         first = false;
         setHash(next.code);
@@ -257,7 +297,7 @@ function enter(connect, name, code = '') {
       }
     },
     catalog: (tracks) => (catalog = prepareSearch(tracks)),
-    lost: () => toast(t('reconnecting')),
+    lost: () => toast(t('reconnecting'), true),
     error: leave,
   });
 }
@@ -268,15 +308,19 @@ function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 
-function leave(text) {
+/** why: 'left' игрок вышел сам, 'closed' ведущий закрыл комнату, 'replaced' место заняла другая вкладка, 'lost' связь не вернулась. */
+function leave(text, why = 'left') {
   document.querySelector('dialog')?.remove();
   link?.close();
+  if (why !== 'lost') dropSeat(playerId(), why === 'replaced');
+  toastBox.textContent = '';
   link = null;
   state = null;
   loadedFor = 0;
   stopSnippets();
   audio.pause();
   drawn = null;
+  seat = why === 'lost' ? tabSeat() : null;
   home();
   if (text) toast(text);
 }
@@ -301,7 +345,7 @@ function goHome() {
   box.showModal();
 }
 
-addEventListener('pagehide', () => link?.close());
+addEventListener('pagehide', () => link?.drop());
 addEventListener('pageshow', (e) => e.persisted && location.reload());
 addEventListener('beforeunload', (e) => {
   // Игра живёт во вкладке ведущего: если он её закроет, она закончится для всех.
@@ -574,6 +618,7 @@ function home() {
   const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка и логотип не стирают имя
   if (typed) store.set('name', typed);
   const invited = invitedTo();
+  const calm = invited || seat; // главная кнопка уже есть, остальные зелёные
   const newcomer = !likes && myCat() === null;
   const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
   const code = el('input', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
@@ -589,12 +634,13 @@ function home() {
       return;
     }
     if (create) enter(host, name.value.trim());
+    else if (seat && seat.code === code.value.trim().toUpperCase()) comeBack({ ...seat, name: name.value.trim() });
     else enter(guest, name.value.trim(), code.value.trim().toUpperCase());
   };
   const join = el('button.btn', { type: invited ? 'submit' : 'button', onclick: (e) => { e.preventDefault(); go(false); } }, t('join'));
-  if (!invited) join.classList.add('quiet');
-  const create = el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
-  const alone = el(invited ? 'button.btn.quiet' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
+  if (!invited || seat) join.classList.add('quiet');
+  const create = el(calm ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
+  const alone = el(calm ? 'button.btn.quiet' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
   const joinRow = el('div.row', el('label.field', t('roomCode'), code), join);
   const leaveSpotify = () => {
     likes = null;
@@ -615,6 +661,7 @@ function home() {
   const service = (id, title, about, keys, ...more) => el(`section.service.${id}`, { 'aria-label': title }, el('div.head', el('span', el('b', title), about && el('small', about)), el('div.keys', keys)), more);
   const amount = (...lists) => t('tracks', { n: lists.flat().length });
   intro(
+    seat && el('button.btn.back', { type: 'button', onclick: () => comeBack(seat) }, t(seat.role === 'solo' ? 'backToGame' : 'backToRoom', seat)),
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
     el('div.musicbox',
       visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
@@ -938,7 +985,8 @@ function gameScreen(discNode, under, main) {
 function loading(fresh) {
   if (state.round) loadAudio(state.n, state.round.audio);
   if (fresh && state.round === null) tick({ pitch: 700, body: 90, level: 1.4 }); // пластинка легла на диск
-  if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', t('loadingRound'))));
+  if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', t('loadingRound')), el('p', { 'data-waiting': '' })));
+  app.querySelector('[data-waiting]').textContent = state.waiting?.length ? t('waitingFor', { names: state.waiting.join(', ') }) : '';
 }
 
 function verdict() {
@@ -1156,11 +1204,16 @@ addEventListener('keydown', (e) => {
 });
 
 async function boot() {
+  await settlePlayer();
   const query = new URLSearchParams(location.search);
   if (youtube.isReturn(location.hash)) await callback(true);
   else if (query.has('code') || query.has('error')) await callback(false);
   else {
-    home();
+    const mine = tabSeat();
+    seat = mine ?? await freeSeat();
+    // Приглашение в другую комнату важнее. Игре одному для звука нужно нажатие, поэтому она ждёт на главной.
+    if (mine && mine.role !== 'solo' && (!invitedTo() || invitedTo() === mine.code) && (member() || visitor)) await comeBack(mine);
+    else home();
     await refreshPhoto(); // по очереди, чтобы не обновлять ключ Spotify дважды сразу
     addArtists();
   }

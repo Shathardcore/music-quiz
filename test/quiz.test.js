@@ -496,3 +496,75 @@ test('бесконечная игра одному: идёт дольше обы
   assert.deepEqual([end.players[0].hearts, end.players[0].stats.right], [0, 34]);
   assert.ok(!a.all.some((m) => m.spared));
 });
+
+test('комната ведущего продолжается из снимка: счёт на месте, прерванный раунд заново', async (t) => {
+  const saved = {};
+  const save = (part, value) => (saved[part] = structuredClone(value));
+  const { client } = await setup(t, fakeMusic, { save, revealMs: 300 });
+  const a = await client('anna', '', answerWith(0));
+  const b = await client('boris', '', answerWith(1));
+  a.send({ type: 'likes', tracks: tracks('A', 20) });
+  a.send({ type: 'settings', duel: true, hearts: 7 });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'reveal' && m.n === 2);
+  const before = a.last.players;
+  await a.until((m) => m.phase === 'loading');
+  const copy = structuredClone(saved);
+
+  const room = new Room('TESTS', fakeMusic, { loadMs: 50, revealMs: 30, backMs: 5000 });
+  t.after(() => room.close());
+  let host;
+  let guest;
+  room.restore(copy.room, copy.pool, { id: 'anna', name: 'anna', send: (m) => (host = m) });
+  assert.equal(host.phase, 'loading');
+  assert.deepEqual(host.waiting, ['boris']);
+  assert.equal(host.isHost, true);
+  room.join({ id: 'boris', name: 'boris', send: (m) => (guest = m) });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(guest.phase, 'play');
+  assert.equal(guest.waiting, null);
+  assert.equal(guest.n, 3);
+  const pick = (list) => list.map((p) => [p.name, p.score, p.hearts, p.stats.marks]);
+  assert.deepEqual(pick(guest.players), pick(before));
+});
+
+test('ведущий не ждёт пропавших бесконечно, а из лобби возвращается без старых игроков', async (t) => {
+  const saved = {};
+  const { client } = await setup(t, fakeMusic, { save: (part, value) => (saved[part] = structuredClone(value)) });
+  const a = await client('anna');
+  await client('boris');
+  const lobby = structuredClone(saved.room);
+  a.send({ type: 'likes', tracks: tracks('A', 10) });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'play');
+  const restored = (room, pool, backMs) => {
+    const next = new Room('TESTS', fakeMusic, { loadMs: 20, backMs });
+    t.after(() => next.close());
+    const got = {};
+    next.restore(structuredClone(room), pool, { id: 'anna', name: 'anna', send: (m) => (got.last = m) });
+    return got;
+  };
+  const game = restored(saved.room, saved.pool, 50);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(game.last.phase, 'play');
+  assert.equal(game.last.n, 1);
+  assert.equal(restored(lobby, null).last.players.length, 1);
+  assert.equal(restored(saved.room, null).last.phase, 'lobby');
+});
+
+test('дуэль: без связи прощаются три раунда, потом сердечки уходят', async (t) => {
+  const right = (m, c) => {
+    if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice: 0 });
+  };
+  const { client } = await setup(t);
+  const a = await client('anna', '', right);
+  const b = await client('boris');
+  a.send({ type: 'likes', tracks: tracks('A', 40) });
+  a.send({ type: 'settings', duel: true, hearts: 7 });
+  a.send({ type: 'start' });
+  await b.until((m) => m.phase === 'loading' && m.round);
+  b.leave();
+  const lives = (n) => a.until((m) => m.phase === 'reveal' && m.n === n).then((m) => m.players.find((p) => p.name === 'boris').hearts);
+  assert.equal(await lives(3), 7);
+  assert.equal(await lives(4), 6);
+});

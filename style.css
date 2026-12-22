@@ -111,6 +111,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .musicbox [data-install] .notice { margin-top: 10px; }
 
 /* Аватарка и котята */
+.back { width: 100%; max-width: 420px; }
 .whoami { display: flex; align-items: end; gap: 14px; }
 .whoami .field { flex: 1; }
 .face { flex: none; padding: 0; border-radius: 50%; }
