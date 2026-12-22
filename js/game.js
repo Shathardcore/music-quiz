@@ -12,6 +12,8 @@ const MIN_OWNERS = 3; // вдвоём «Чей лайк» решается бе�
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const COLORS = 8;
+const HEARTS = [3, 5, 7];
+const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
 
 const randomInt = (n) => Math.floor(Math.random() * n);
 
@@ -62,7 +64,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, rounds: 10, seconds: 20 };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -71,6 +73,8 @@ export class Room {
     this.gameId = 0;
     this.history = [];
     this.catalog = null; // режим «По памяти»: треки, из которых игроки выбирают ответ
+    this.duel = false; // идёт дуэль на вылет
+    this.spared = false; // все ошиблись на последнем сердечке, поэтому никто не выбыл
     this.touched = Date.now();
   }
 
@@ -83,7 +87,7 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats() };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), avatar: null, score: 0, stats: newStats(), hearts: 0, outAt: 0, lost: false };
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
@@ -112,6 +116,11 @@ export class Room {
 
   online() {
     return [...this.players.values()].filter((p) => p.send);
+  }
+
+  /** В дуэли отвечают только те, у кого остались сердечки. */
+  active(p) {
+    return !this.duel || p.hearts > 0;
   }
 
   pickHost() {
@@ -143,6 +152,8 @@ export class Room {
         if (!host || this.phase !== 'lobby') return;
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
+        if (typeof msg.duel === 'boolean' && !this.solo) this.settings.duel = msg.duel;
+        if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
         break;
@@ -177,6 +188,7 @@ export class Room {
     this.gameId++;
     clearTimeout(this.timer);
     this.phase = 'lobby';
+    this.duel = false;
     this.round = null;
     this.notice = notice;
     for (const p of [...this.players.values()]) if (!p.send) this.players.delete(p.id);
@@ -207,13 +219,20 @@ export class Room {
       this.toLobby({ key: 'needOwners', n: MIN_OWNERS });
       return;
     }
+    const duel = this.settings.duel && this.settings.mode !== 'whose';
+    if (duel && this.online().length < 2) {
+      this.toLobby({ key: 'needRival' });
+      return;
+    }
+    this.duel = duel;
+    this.total = duel ? DUEL_ROUNDS : this.settings.rounds;
     this.gameId++;
     this.n = 0;
     this.history = [];
     this.notice = null;
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
     this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
-    for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats() });
+    for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: duel ? this.settings.hearts : 0, outAt: 0, lost: false });
     this.catalog = this.settings.mode === 'typed' ? [...this.pool.values()].map(({ title, artist, artists }) => ({ title, artist, artists })) : null;
     this.online().forEach((p) => this.sendCatalog(p));
     this.queues = null;
@@ -385,7 +404,8 @@ export class Room {
   // ---------- ход раунда ----------
 
   async nextRound(gameId) {
-    if (this.n >= this.settings.rounds) {
+    const alive = [...this.players.values()].filter((p) => p.hearts > 0).length;
+    if (this.n >= this.total || (this.duel && alive < 2)) {
       this.phase = 'final';
       this.round = null;
       this.broadcast();
@@ -426,12 +446,12 @@ export class Room {
     this.phase = 'play';
     this.startedAt = Date.now();
     this.after(this.settings.seconds * 1000, () => this.reveal());
-    if (this.n < this.settings.rounds) this.next = this.prepare();
+    if (this.n < this.total) this.next = this.prepare();
     this.broadcast();
   }
 
   answer(p, { n, choice }) {
-    if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
+    if (this.phase !== 'play' || n !== this.n || !this.active(p) || this.round.answers.has(p.id)) return;
     const typed = this.settings.mode === 'typed'; // здесь -1 значит «не знаю»
     if (!Number.isInteger(choice) || choice < (typed ? -1 : 0) || choice >= (typed ? this.catalog : this.round.options).length) return;
     const total = this.settings.seconds * 1000;
@@ -446,7 +466,7 @@ export class Room {
 
   checkAnswers() {
     if (this.phase !== 'play') return;
-    const online = this.online();
+    const online = this.online().filter((p) => this.active(p));
     if (online.length && online.every((p) => this.round.answers.has(p.id))) this.reveal();
   }
 
@@ -459,7 +479,12 @@ export class Room {
     const guessers = [...this.players.values()].filter((p) => !bluffers.has(p.id) && (p.send || answers.has(p.id))).length;
     const bluff = guessers ? Math.round((MAX_POINTS * fooled) / guessers) : 0;
     const before = this.places();
-    for (const p of this.players.values()) this.settle(p, answers.get(p.id), bluffers.has(p.id), bluff);
+    const watching = new Set([...this.players.values()].filter((p) => !this.active(p)));
+    for (const p of this.players.values()) {
+      if (watching.has(p)) this.skip(p);
+      else this.settle(p, answers.get(p.id), bluffers.has(p.id), bluff);
+    }
+    if (this.duel) this.takeHearts(answers);
     const after = this.places();
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
@@ -484,6 +509,25 @@ export class Room {
     }
   }
 
+  /** Раунд для того, кто выбыл из дуэли или вошёл посреди неё. */
+  skip(p) {
+    Object.assign(p, { base: 0, multiplier: 1, gained: 0 });
+    while (p.stats.marks.length < this.n) p.stats.marks.push('out');
+  }
+
+  /** Кто не угадал или не ответил, теряет сердечко. Если это конец сразу для всех оставшихся, раунд прощается. */
+  takeHearts(answers) {
+    const alive = [...this.players.values()].filter((p) => p.hearts > 0);
+    const losers = alive.filter((p) => !answers.get(p.id)?.right);
+    this.spared = losers.length === alive.length && alive.every((p) => p.hearts === 1);
+    for (const p of this.players.values()) p.lost = !this.spared && losers.includes(p);
+    for (const p of losers) {
+      if (this.spared) break;
+      p.hearts--;
+      if (!p.hearts) p.outAt = this.n;
+    }
+  }
+
   /** Очки раунда: 0–100 за скорость, умноженные на серию верных ответов. Блеф серию не трогает и не умножается. */
   settle(p, a, bluffer, bluff) {
     const s = p.stats;
@@ -503,8 +547,10 @@ export class Room {
   }
 
   places() {
-    const scores = [...this.players.values()].map((p) => p.score);
-    return new Map([...this.players.values()].map((p) => [p.id, 1 + scores.filter((s) => s > p.score).length]));
+    const list = [...this.players.values()];
+    // В дуэли место решают сердечки, у выбывших то, как долго продержались, и только потом очки.
+    const better = (a, b) => (this.duel ? a.hearts - b.hearts || a.outAt - b.outAt : 0) || a.score - b.score;
+    return new Map(list.map((p) => [p.id, 1 + list.filter((q) => better(q, p) > 0).length]));
   }
 
   // ---------- что видит игрок ----------
@@ -526,6 +572,9 @@ export class Room {
       solo: this.solo,
       phase: this.phase,
       settings: this.settings,
+      duel: this.duel,
+      total: this.total,
+      spared: open && this.spared,
       notice: this.notice,
       me: p.publicId,
       isHost: p.id === this.hostId,
@@ -542,6 +591,8 @@ export class Room {
         artists: q.artists.size,
         avatar: q.avatar,
         score: q.score,
+        hearts: this.duel ? q.hearts : null,
+        lost: open && q.lost,
         answered: r?.answers.has(q.id) ?? false,
         gained: open ? (q.gained ?? 0) : null,
         base: open ? (q.base ?? 0) : null,
@@ -550,7 +601,7 @@ export class Room {
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
         stats: {
           right: q.stats.right,
-          total: q.stats.marks.filter((m) => m !== 'own').length,
+          total: q.stats.marks.filter((m) => m !== 'own' && m !== 'out').length,
           streak: q.stats.streak,
           best: q.stats.best,
           avgMs: q.stats.right ? Math.round(q.stats.ms / q.stats.right) : null,

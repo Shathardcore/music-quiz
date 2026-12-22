@@ -331,3 +331,67 @@ test('режим «По памяти»: ответ из списка, чужие
   const late = await client('gleb');
   await late.until(() => late.all.some((m) => m.type === 'catalog'));
 });
+
+/** Дуэль, где каждый отвечает по плану: '+' верно, '-' мимо, '.' молчит. */
+async function duel(t, plans, options) {
+  const { client } = await setup(t, fakeMusic, options);
+  const players = {};
+  for (const [name, plan] of Object.entries(plans)) {
+    players[name] = await client(name, '', (m, c) => {
+      if (m.phase !== 'play' || m.round.mine !== null) return;
+      const right = m.round.options.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+      const step = plan[Math.min(m.n, plan.length) - 1];
+      if (step !== '.') c.send({ type: 'answer', n: m.n, choice: step === '+' ? right : (right + 1) % 4 });
+    });
+  }
+  const [a] = Object.values(players);
+  a.send({ type: 'likes', tracks: tracks('A', 60) });
+  a.send({ type: 'settings', duel: true, rounds: 5 });
+  a.send({ type: 'start' });
+  return { ...players, client };
+}
+const heartsOf = (m) => Object.fromEntries(m.players.map((p) => [p.name, p.hearts]));
+
+test('дуэль: выбывает тот, кто не угадал, побеждает последний', async (t) => {
+  const { anna } = await duel(t, { anna: '+', boris: '-', vera: '+-+---' });
+  const end = await anna.until((m) => m.phase === 'final');
+  const reveals = anna.all.filter((m) => m.phase === 'reveal');
+  assert.deepEqual(reveals.map((m) => heartsOf(m).boris), [2, 1, 0, 0, 0]);
+  assert.deepEqual(reveals.map((m) => heartsOf(m).vera), [3, 2, 2, 1, 0]);
+  assert.deepEqual(end.players.map((p) => [p.name, p.hearts, p.place]), [['anna', 3, 1], ['boris', 0, 3], ['vera', 0, 2]]);
+  assert.deepEqual(end.players[1].stats.marks, ['wrong', 'wrong', 'wrong', 'out', 'out']);
+  assert.equal(end.players[1].stats.total, 3);
+});
+
+test('дуэль: общая ошибка на последнем сердечке прощается', async (t) => {
+  const { anna } = await duel(t, { anna: '---+', boris: '----' });
+  const end = await anna.until((m) => m.phase === 'final');
+  const reveals = anna.all.filter((m) => m.phase === 'reveal');
+  assert.deepEqual(reveals.map((m) => [heartsOf(m).anna, heartsOf(m).boris, m.spared]), [[2, 2, false], [1, 1, false], [1, 1, true], [1, 0, false]]);
+  assert.equal(end.players[0].place, 1);
+});
+
+test('дуэль: число сердечек выбирает ведущий', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna', '', answerWith(0));
+  await client('boris');
+  a.send({ type: 'likes', tracks: tracks('A', 20) });
+  a.send({ type: 'settings', duel: true, hearts: 5 });
+  a.send({ type: 'settings', hearts: 50 });
+  a.send({ type: 'start' });
+  const m = await a.until((s) => s.phase === 'play');
+  assert.deepEqual(m.players.map((p) => p.hearts), [5, 5]);
+});
+
+test('дуэль: одному нельзя, предел 30 раундов, вошедший позже смотрит', async (t) => {
+  const { anna } = await duel(t, { anna: '+' });
+  assert.equal((await anna.until((m) => m.notice)).notice.key, 'needRival');
+
+  const game = await duel(t, { anna: '+', boris: '-++' }, { revealMs: 5 });
+  await game.anna.until((m) => m.phase === 'play' && m.n >= 2);
+  const late = await game.client('gleb', '', answerWith(0));
+  const end = await game.anna.until((m) => m.phase === 'final');
+  assert.equal(end.n, 30);
+  assert.deepEqual(end.players.map((p) => [p.name, p.hearts, p.place]), [['anna', 3, 1], ['boris', 2, 2], ['gleb', 0, 3]]);
+  assert.ok(late.last.players[2].stats.marks.every((m) => m === 'out'));
+});

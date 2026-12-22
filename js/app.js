@@ -11,6 +11,7 @@ import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSe
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
 const MODES = ['liked', 'similar', 'notes', 'typed', 'whose'];
+const NO_DUEL = ['whose']; // владелец лайка там не угадывает
 const NO_HARD = ['typed', 'whose']; // без вариантов-треков хард не действует
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
@@ -511,9 +512,9 @@ function home() {
 }
 
 /** Механический счётчик, как на кассетной деке. */
-function counter(n, total) {
+function counter(n, total) { // без total в дуэли, где число раундов неизвестно
   const digits = [...String(n).padStart(2, '0')].map((d) => el('i', d));
-  return el('span.counter', el('span.sr', t('roundOf', { n, total })), el('span.digits', { 'aria-hidden': 'true' }, digits), el('span', { 'aria-hidden': 'true' }, t('ofTotal', { total })));
+  return el('span.counter', el('span.sr', total ? t('roundOf', { n, total }) : t('round', { n })), el('span.digits', { 'aria-hidden': 'true' }, digits), total && el('span', { 'aria-hidden': 'true' }, t('ofTotal', { total })));
 }
 
 function cassette() {
@@ -534,13 +535,29 @@ function cassette() {
   return box;
 }
 
+const self = () => state.players.find((p) => p.id === state.me);
+const isWatching = (p) => state.duel && !p.hearts && !p.lost; // выбыл в прошлых раундах или вошёл посреди дуэли
+
+/** Сердечки дуэли. Только что потерянное отрывается и падает. В таблице больше трёх не помещается, там одно и число. */
+function hearts({ hearts: left, lost }, short = false) {
+  const total = state.settings.hearts;
+  const brief = short && total > 3;
+  return el('span.hearts', { role: 'img', 'aria-label': t('livesLeft', { n: left }) }, brief && el('b', String(left)), Array.from({ length: brief ? 1 : total }, (_, i) => {
+    if (brief) i += Math.max(0, left - 1);
+    const heart = el(i < left ? 'i' : i === left && lost ? 'i.lost' : 'i.gone');
+    heart.innerHTML = '<svg viewBox="0 0 20 18"><path d="M10 17C4 12.500 1 9.500 1 5.800 1 3 3 1 5.500 1 7.300 1 9 2 10 3.800 11 2 12.700 1 14.500 1 17 1 19 3 19 5.800 19 9.500 16 12.500 10 17z"/></svg>';
+    return heart;
+  }));
+}
+
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    inGame ? counter(n, state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
-    inGame && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
-    inGame && el('span.modename', modeName()),
+    inGame ? counter(n, !state.duel && state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
+    inGame && state.duel && hearts(self()),
+    inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
+    inGame && el(state.duel ? 'span.modename.wide' : 'span.modename', modeName()),
     state.phase === 'lobby' && langSwitch(),
     canSetVolume && el('div.volume', volumeKnob(audio.volume, t('volume'), (v) => {
       audio.volume = v;
@@ -580,13 +597,14 @@ function segment(name, values) {
 }
 
 const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.includes(mode);
-const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '');
+const isDuel = () => state.settings.duel && !state.solo && !NO_DUEL.includes(state.settings.mode);
+const modeName = () => [t(state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && t('duel').toLowerCase()].filter(Boolean).join(', ');
 
-/** Рубильник: рычаг опущен на контакт, значит включено. */
-function hardSwitch() {
+/** Рубильник hard или duel: рычаг опущен на контакт, значит включено. */
+function powerSwitch(name) {
   const lever = el('span.lever', { 'aria-hidden': 'true' });
   lever.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
-  return el('button.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('span', el('b', t('hard')), t('hardAbout')), lever);
+  return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(name)), t(`${name}About`)), lever);
 }
 
 function lobby(fresh) {
@@ -602,8 +620,9 @@ function lobby(fresh) {
             el('h2', t('mode')),
             el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
               el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('b', t(id)), t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))),
-            hardSwitch(),
-            el('div.pick', t('rounds'), segment('rounds', [5, 10, 15, 20])),
+            el('div.switches', powerSwitch('hard'), !state.solo && powerSwitch('duel')),
+            el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
+            el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
             el('button.btn', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
             el('p.muted', { 'data-wait': '' })),
@@ -616,9 +635,16 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String(state.settings[b.dataset.set]) === b.dataset.value);
     b.disabled = !state.isHost;
   }
-  $('.hard').setAttribute('aria-checked', String(isHard()));
-  $('.hard').classList.toggle('off', NO_HARD.includes(state.settings.mode));
-  $('.hard').disabled = !state.isHost || NO_HARD.includes(state.settings.mode);
+  for (const [name, on, banned] of [['hard', isHard(), NO_HARD], ['duel', isDuel(), NO_DUEL]]) {
+    const b = $(`[data-switch=${name}]`);
+    if (!b) continue;
+    const off = banned.includes(state.settings.mode);
+    b.setAttribute('aria-checked', String(on));
+    b.classList.toggle('off', off);
+    b.disabled = !state.isHost || off;
+  }
+  $('[data-rounds]').hidden = isDuel(); // дуэль идёт, пока не останется один
+  $('[data-hearts]').hidden = !isDuel();
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
@@ -672,10 +698,11 @@ function countdownRing(leftMs) {
   return box.firstChild;
 }
 
-const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone', own: 'markOwn' }[mark]);
+const markText = (mark) => t({ right: 'markRight', wrong: 'markWrong', none: 'markNone', own: 'markOwn', out: 'markOut' }[mark]);
 
 function playerNote(p) {
   if (!p.online) return t('offline');
+  if (isWatching(p)) return t('markOut');
   if (state.phase === 'play') return t(p.answered ? 'answered' : 'thinking');
   if (state.phase !== 'reveal') return '';
   const mark = p.stats.marks.at(-1);
@@ -712,22 +739,23 @@ const standings = () => (state.solo ? scoreCard() : board(false));
 /** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */
 function board(full) {
   const list = [...state.players].sort((a, b) => a.place - b.place);
-  const head = ['place', 'player', 'guessed', full ? 'bestStreak' : 'multiplier', full && 'avgTime', full && 'byRound', 'points'];
-  return el(full ? 'table.board.full' : 'table.board',
+  const { duel } = state;
+  const head = ['place', 'player', duel && !full ? 'lives' : 'guessed', full ? (duel ? 'lives' : 'bestStreak') : 'multiplier', full && 'avgTime', full && 'byRound', 'points'];
+  return el(`table.board${full ? '.full' : ''}${duel ? '.duel' : ''}`,
     el('thead', el('tr', head.filter(Boolean).map((h) => el(h === 'byRound' ? 'th.rounds' : 'th', { scope: 'col' }, h === 'place' ? el('span.sr', t(h)) : t(h))))),
     el('tbody', list.map((p) => {
       const { stats } = p;
       const row = el('tr',
         el('td.place', String(p.place), moveMark(stats.move)),
         el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
-        el('td', `${stats.right}/${stats.total}`),
-        el('td', full ? String(stats.best) : el('span.times', { 'data-x': p.next }, times(p.next))),
+        el('td', duel && !full ? hearts(p, true) : `${stats.right}/${stats.total}`),
+        el('td', full ? (duel ? hearts(p, true) : String(stats.best)) : el('span.times', { 'data-x': p.next }, times(p.next))),
         full && el('td', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
         full && el('td.rounds', markRow(stats.marks)),
         el('td.score', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
       if (p.id === state.me) row.classList.add('me');
       if (full && p.place === 1 && p.score) row.classList.add('first');
-      if (!p.online) row.classList.add('off');
+      if (!p.online || (!full && isWatching(p))) row.classList.add('off');
       if (state.phase === 'play' && p.answered) row.classList.add('done');
       return row;
     })));
@@ -783,9 +811,18 @@ function loading(fresh) {
 function verdict() {
   const r = state.round;
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
+  if (isWatching(self())) return t('watching');
   if (r.bluff) return gained ? t('bluffWorked', { n: gained }) : t('bluffFailed');
   if (r.mine === null) return t('timeUp');
   return r.correct.includes(r.mine) ? (multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`) : t('miss');
+}
+
+/** Чем раунд кончился для дуэли, если случилось важное. */
+function duelText() {
+  if (!state.duel) return '';
+  if (state.spared) return t('spared');
+  const gone = state.players.filter((p) => p.lost && !p.hearts).map((p) => p.name);
+  return gone.length ? t('knockedOut', { names: gone.join(', ') }) : '';
 }
 
 function originText({ kind, names, fans, artist }) {
@@ -795,6 +832,7 @@ function originText({ kind, names, fans, artist }) {
 }
 
 function question(r) {
+  if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(likes ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest) ? 'whoseMusic' : 'whoLiked'))];
   return [el('p.big', t('whatPlays'))];
@@ -859,9 +897,9 @@ function round(fresh) {
       track && [trackLines(track), !playing && likes && likeButton(track)],
       [
         el('div.verdict', { 'aria-live': 'polite' },
-          playing ? question(r) : [el('p.big', verdict()), el('p', originText(r.origin))],
+          playing ? question(r) : [el('p.big', verdict()), el('p', duelText() || originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
-        playing && r.kind === 'typed' && r.mine === null ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t(state.n < state.settings.rounds ? 'next' : 'toResults')),
       ]);
     if (playing) {
@@ -890,7 +928,7 @@ function round(fresh) {
   else if (typing && fresh && matchMedia('(pointer: fine)').matches) typing.querySelector('input').focus({ preventScroll: true });
   app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
-    b.disabled = !playing || r.mine !== null;
+    b.disabled = !playing || r.mine !== null || isWatching(self());
     b.classList.toggle('mine', r.mine === i && !right);
     b.classList.toggle('right', right);
     b.classList.toggle('faded', !playing && !right && r.mine !== i);
@@ -909,7 +947,7 @@ function final(fresh) {
     return;
   }
   const winners = state.players.filter((p) => p.place === 1).map((p) => p.name);
-  const title = !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
+  const title = !state.duel && !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
   app.replaceChildren(bar(), el('section.final',
     el('h1', title),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
