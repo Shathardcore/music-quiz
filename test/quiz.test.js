@@ -52,15 +52,15 @@ const answerWith = (choice) => (m, c) => {
   if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
 };
 
-for (const mode of ['liked', 'hard', 'similar', 'notes']) {
-  test(`игра целиком, режим ${mode}`, async (t) => {
+for (const [mode, hard] of ['liked', 'similar', 'notes'].flatMap((m) => [[m, false], [m, true]])) {
+  test(`игра целиком, режим ${mode}${hard ? ', хард' : ''}`, async (t) => {
     const { client } = await setup(t);
     const a = await client('anna', '', answerWith(0));
     const b = await client('boris', a.last.code, answerWith(1));
     a.send({ type: 'likes', tracks: tracks('A', 50) });
     b.send({ type: 'likes', tracks: tracks('B', 3) });
-    a.send({ type: 'settings', mode, rounds: 5 });
-    b.send({ type: 'settings', mode: 'liked', rounds: 20 }); // не ведущий, не должно сработать
+    a.send({ type: 'settings', mode, hard, rounds: 5 });
+    b.send({ type: 'settings', mode: 'liked', hard: !hard, rounds: 20 }); // не ведущий, не должно сработать
     await a.until((m) => m.players.every((p) => p.likes) && m.settings.rounds === 5);
     a.send({ type: 'start' });
     const end = await a.until((m) => m.phase === 'final');
@@ -71,7 +71,8 @@ for (const mode of ['liked', 'hard', 'similar', 'notes']) {
       const { options, correct, answer, origin } = m.round;
       assert.equal(new Set(options.map((o) => o.title)).size, 4);
       assert.equal(options[correct[0]].title, answer.title);
-      if (mode === 'hard') {
+      assert.equal(m.settings.hard, hard);
+      if (hard) {
         assert.equal(new Set(options.map((o) => o.artist)).size, 1);
         assert.ok(!options.some((o) => o.title.includes('medley')));
       }

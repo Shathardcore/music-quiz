@@ -9,7 +9,7 @@ import { SpotifyError, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSe
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'hard', 'similar', 'notes', 'whose'];
+const MODES = ['liked', 'similar', 'notes', 'whose'];
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -487,7 +487,7 @@ function bar() {
   return el('header.bar',
     inGame ? counter(n, state.settings.rounds) : drawing('span.brand', mark() + wordmark(), 'Guezus'),
     inGame && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
-    inGame && el('span.modename', t(state.settings.mode)),
+    inGame && el('span.modename', modeName()),
     state.phase === 'lobby' && langSwitch(),
     canSetVolume && el('div.volume', volumeKnob(audio.volume, t('volume'), (v) => {
       audio.volume = v;
@@ -526,6 +526,16 @@ function segment(name, values) {
   return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, String(v))));
 }
 
+const isHard = () => state.settings.hard && state.settings.mode !== 'whose'; // в «Чей лайк» хард не действует
+const modeName = () => t(state.settings.mode) + (isHard() ? `, ${t('hard').toLowerCase()}` : '');
+
+/** Рубильник: рычаг опущен на контакт, значит включено. */
+function hardSwitch() {
+  const lever = el('span.lever', { 'aria-hidden': 'true' });
+  lever.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
+  return el('button.hard', { type: 'button', role: 'switch', onclick: () => send({ type: 'settings', hard: !state.settings.hard }) }, el('span', el('b', t('hard')), t('hardAbout')), lever);
+}
+
 function lobby(fresh) {
   if (fresh) {
     audio.pause();
@@ -539,6 +549,7 @@ function lobby(fresh) {
             el('h2', t('mode')),
             el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
               el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('b', t(id)), t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))),
+            hardSwitch(),
             el('div.pick', t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
             el('button.btn', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
@@ -552,6 +563,9 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String(state.settings[b.dataset.set]) === b.dataset.value);
     b.disabled = !state.isHost;
   }
+  $('.hard').setAttribute('aria-checked', String(isHard()));
+  $('.hard').classList.toggle('off', state.settings.mode === 'whose');
+  $('.hard').disabled = !state.isHost || state.settings.mode === 'whose';
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
@@ -567,8 +581,9 @@ function lobby(fresh) {
     state.players.length < 8 ? el('li.empty', el('span.ava'), t('seats', { n: 8 - state.players.length })) : '');
 }
 
-// Рекорды одиночной игры: свои для каждого режима, числа раундов и секунд.
-const recordKey = (mode) => `${mode}:${state.settings.rounds}:${state.settings.seconds}`;
+// Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
+const recordName = (mode) => (!isHard() ? mode : mode === 'liked' ? 'hard' : `${mode}-hard`); // hard: ключ прежнего режима
+const recordKey = (mode) => `${recordName(mode)}:${state.settings.rounds}:${state.settings.seconds}`;
 const record = (mode) => store.get('records')?.[recordKey(mode)] ?? 0;
 
 /** Имя в одну строку (длинное обрезается многоточием), под ним подробности через запятую. */
@@ -823,7 +838,7 @@ function soloFinal() {
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
     el('div.boardbox', el('div.scorecard.wide',
       el('dl',
-        fact(t('mode'), t(mode)),
+        fact(t('mode'), modeName()),
         fact(t('guessed'), `${stats.right}/${stats.total}`),
         fact(t('bestStreak'), String(stats.best)),
         fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs))),

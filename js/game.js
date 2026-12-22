@@ -1,6 +1,6 @@
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'hard', 'similar', 'notes', 'whose'];
+export const MODES = ['liked', 'similar', 'notes', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -53,7 +53,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, solo });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', rounds: 10, seconds: 20 };
+    this.settings = { mode: 'liked', hard: false, rounds: 10, seconds: 20 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -127,6 +127,7 @@ export class Room {
       case 'settings':
         if (!host || this.phase !== 'lobby') return;
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
+        if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
         break;
@@ -258,7 +259,6 @@ export class Room {
   pickRound(pick) {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
-    if (this.settings.mode === 'hard') return this.hardRound(pick);
     return this.likedRound(pick);
   }
 
@@ -270,17 +270,14 @@ export class Room {
     return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track.owners) }, track.owners);
   }
 
-  /** Неверные варианты: другие песни того же артиста, а если их мало, песни похожих артистов. */
-  async hardRound({ track }) {
-    const media = await this.music.preview(track);
-    if (!media) return null;
+  /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
+  async hardOptions(track, spare) {
     const own = await this.music.sameArtist(track).catch(() => []);
     // Название берём из того же списка, что и неверные варианты, чтобы его не выдавало другое написание.
     const title = own.find((t) => norm(t.title) === norm(track.title))?.title ?? track.title;
     let options = this.lookalikes(track, shuffle(own));
-    if (options.length < 3) options = this.lookalikes(track, [...options, ...shuffle(await this.music.similar(track))]);
-    if (options.length < 3) return null;
-    return this.trackRound({ ...track, title }, options, media, { kind: 'liked', ...this.credit(track.owners) });
+    if (options.length < 3) options = this.lookalikes(track, [...options, ...shuffle(await spare())]);
+    return { answer: { ...track, title }, options };
   }
 
   lookalikes(answer, candidates) {
@@ -298,19 +295,27 @@ export class Room {
   async likedRound({ track }) {
     const media = await this.music.preview(track);
     if (!media) return null;
-    let options = this.wrongOptions(track, shuffle([...this.pool.values()]));
-    if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await this.music.similar(track))]);
+    const spare = () => this.music.similar(track);
+    let answer = track;
+    let options;
+    if (this.settings.hard) ({ answer, options } = await this.hardOptions(track, spare));
+    else {
+      options = this.wrongOptions(track, shuffle([...this.pool.values()]));
+      if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await spare())]);
+    }
     if (options.length < 3) return null;
-    return this.trackRound(track, options, media, { kind: 'liked', ...this.credit(track.owners) });
+    return this.trackRound(answer, options, media, { kind: 'liked', ...this.credit(track.owners) });
   }
 
   async similarRound({ track, owner }) {
     const list = shuffle(await this.music.similar(track)).map((t) => ({ ...t, key: trackKey(t) }));
-    const answer = list.find((t) => !this.pool.has(t.key) && !this.used.has(t.key));
-    if (!answer) return null;
-    const options = this.wrongOptions(answer, list);
+    const found = list.find((t) => !this.pool.has(t.key) && !this.used.has(t.key));
+    if (!found) return null;
+    const { answer, options } = this.settings.hard
+      ? await this.hardOptions(found, () => list)
+      : { answer: found, options: this.wrongOptions(found, list) };
     if (options.length < 3) return null;
-    const media = await this.music.previewById(answer.id);
+    const media = await this.music.previewById(found.id);
     if (!media) return null;
     return this.trackRound(answer, options, media, { kind: 'similar', ...this.credit([owner]), artist: track.artist });
   }

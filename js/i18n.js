@@ -72,7 +72,7 @@ const TEXT = {
   liked: ['Лайкнутые', 'Вподобані', 'Liked'],
   likedAbout: ['Музыка всех игроков', 'Музика всіх гравців', 'Music from every player'],
   likedSolo: ['Твоя музыка', 'Твоя музика', 'Your own music'],
-  hard: ['Лайкнутые hard', 'Вподобані hard', 'Liked hard'],
+  hard: ['Хард', 'Хард', 'Hard'],
   hardAbout: ['Варианты одного артиста', 'Варіанти одного артиста', 'All options by one artist'],
   similar: ['Похожие', 'Схожі', 'Similar'],
   similarAbout: ['Новые треки похожих артистов', 'Нові треки схожих артистів', 'New tracks by similar artists'],
