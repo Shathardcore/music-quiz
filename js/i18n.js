@@ -180,7 +180,7 @@ const TEXT = {
   record: ['Рекорд', 'Рекорд', 'Record'],
   beaten: ['побит!', 'побито!', 'beaten!'],
   none: ['нет', 'немає', 'none'],
-  seconds: ['{n} с', '{n} с', '{n} s'],
+  seconds: ['{n}\u00a0с', '{n}\u00a0с', '{n}\u00a0s'],
   offline: ['не в сети', 'не в мережі', 'offline'],
   answered: ['есть ответ', 'є відповідь', 'answered'],
   thinking: ['думает', 'думає', 'thinking'],
