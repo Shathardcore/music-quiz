@@ -372,7 +372,7 @@ function startYoutube() {
 /** Правила YouTube: музыку видит только сам игрок, если он явно не разрешил показать их другим. */
 function youtubeConsent() {
   redraw = youtubeConsent;
-  const link = (href, text) => el('a.link', { href, target: '_blank', rel: 'noopener' }, text);
+  const link = (href, text) => el('a.btn.quiet.small', { href, target: '_blank', rel: 'noopener' }, text);
   intro(el('div.form',
     el('p.notice', t('youtubeConsent')),
     el('button.btn', { type: 'button', onclick: startYoutube }, t('youtubeAgree')),
@@ -455,7 +455,7 @@ function guestScreen(before = visitor?.artists ?? []) {
   }
   draw();
   intro(el('div.form.guest', el('label.field', label, input), found, chips,
-    el('div.row', done, el('button.link', { type: 'button', onclick: () => home() }, t('back')))));
+    el('div.row', done, el('button.btn.quiet', { type: 'button', onclick: () => home() }, t('back')))));
 }
 
 /** Своя аватарка у поля имени. Без фото из Spotify по ней открывается выбор котёнка. */
@@ -593,8 +593,8 @@ function home() {
   };
   const join = el('button.btn', { type: invited ? 'submit' : 'button', onclick: (e) => { e.preventDefault(); go(false); } }, t('join'));
   if (!invited) join.classList.add('quiet');
-  const create = el(invited ? 'button.link' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
-  const alone = el(invited ? 'button.link' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
+  const create = el(invited ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
+  const alone = el(invited ? 'button.btn.quiet' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
   const joinRow = el('div.row', el('label.field', t('roomCode'), code), join);
   const leaveSpotify = () => {
     likes = null;
@@ -615,7 +615,7 @@ function home() {
   const service = (id, title, about, keys, ...more) => el(`section.service.${id}`, { 'aria-label': title }, el('div.head', el('span', el('b', title), about && el('small', about)), el('div.keys', keys)), more);
   const amount = (...lists) => t('tracks', { n: lists.flat().length });
   intro(
-    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
+    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
     el('div.musicbox',
       visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
@@ -861,7 +861,7 @@ function scoreCard() {
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
       el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
-    el('button.link', { type: 'button', onclick: () => {
+    el('button.btn.quiet.small', { type: 'button', onclick: () => {
       if (state.duel) saveRecord(); // бесконечную игру можно закончить самому, счёт не пропадает
       send({ type: 'lobby' });
     } }, t('endGame')));
