@@ -12,6 +12,7 @@ const MIN_OWNERS = 3; // вдвоём «Чей лайк» решается бе�
 const MAX_POINTS = 100; // за мгновенный ответ, к концу раунда падает до нуля
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const COLORS = 8;
+const TRIES = 3; // попыток за раунд в режиме «По памяти»
 const HEARTS = [3, 5, 7];
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
 
@@ -29,10 +30,13 @@ export function shuffle(list) {
 const multiplier = (streak) => MULTIPLIERS[Math.min(streak, MULTIPLIERS.length) - 1] ?? 1;
 
 /** Одна и та же песня, даже если у игроков она записана с разным порядком исполнителей. */
-function sameSong(a, b) {
-  const credits = (t) => new Set([t.artist, ...(t.artists ?? '').split(', ')].map(norm).filter(Boolean));
-  const other = credits(b);
-  return norm(a.title) === norm(b.title) && [...credits(a)].some((name) => other.has(name));
+const sameSong = (a, b) => norm(a.title) === norm(b.title) && commonArtists(a, b).length > 0;
+
+/** Исполнители трека a, которые есть и у b. В фите может совпасть только один из нескольких. */
+function commonArtists(a, b) {
+  const names = (t) => [...new Set([t.artist, ...(t.artists ?? t.artist).split(', ')])].filter((name) => norm(name));
+  const other = new Set(names(b).map(norm));
+  return names(a).filter((name) => other.has(norm(name)));
 }
 
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -398,6 +402,7 @@ export class Room {
       bluffers: new Set(bluffers),
       ready: new Set(),
       answers: new Map(),
+      misses: new Map(), // «По памяти»: неверные попытки каждого игрока
     };
   }
 
@@ -454,10 +459,19 @@ export class Room {
     if (this.phase !== 'play' || n !== this.n || !this.active(p) || this.round.answers.has(p.id)) return;
     const typed = this.settings.mode === 'typed'; // здесь -1 значит «не знаю»
     if (!Number.isInteger(choice) || choice < (typed ? -1 : 0) || choice >= (typed ? this.catalog : this.round.options).length) return;
+    const misses = this.round.misses.get(p.id) ?? [];
+    if (misses.includes(choice)) return; // повтор попытку не тратит
     const total = this.settings.seconds * 1000;
     const ms = Math.min(total, Date.now() - this.startedAt);
     const right = typed ? choice >= 0 && sameSong(this.catalog[choice], this.round.answer)
       : !this.round.bluffers.has(p.id) && this.round.correct.includes(choice);
+    if (typed && !right && choice >= 0) {
+      this.round.misses.set(p.id, [...misses, choice]);
+      if (misses.length + 1 < TRIES) {
+        this.broadcast();
+        return;
+      }
+    }
     const points = right ? Math.round(MAX_POINTS * (1 - ms / total)) : 0;
     this.round.answers.set(p.id, { choice, points, right, ms });
     this.broadcast();
@@ -495,7 +509,12 @@ export class Room {
 
   /** После раунда ввод показывается как обычные варианты: верный трек и всё, что вписали вместо него. */
   collectGuesses() {
-    const { answer, answers, options, correct } = this.round;
+    const { answer, answers, misses, options, correct } = this.round;
+    // Время вышло или нажато «Не знаю» после промаха: показываем последнюю попытку.
+    for (const [id, tries] of misses) {
+      const last = answers.get(id) ?? { points: 0, right: false, ms: this.settings.seconds * 1000 };
+      if (!last.right) answers.set(id, { ...last, choice: tries.at(-1) });
+    }
     const guessed = [];
     options.push({ title: answer.title, artist: answer.artist, artists: answer.artists });
     correct.push(0);
@@ -617,6 +636,8 @@ export class Room {
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
         options: this.phase === 'loading' ? null : options,
         mine,
+        misses: this.phase === 'play' ? (r.misses.get(p.id) ?? []).map((i) => ({ index: i, ...this.catalog[i], common: commonArtists(this.catalog[i], r.answer) })) : [],
+        triesLeft: TRIES - (r.misses.get(p.id)?.length ?? 0),
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
         answer: open ? shown(r.answer) : null,

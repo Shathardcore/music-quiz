@@ -846,12 +846,24 @@ function answerButton(o, i) {
     el('span.picks'));
 }
 
+/** Промах: название зачёркнуто, верные исполнители отмечены. */
+function missLine(m) {
+  const names = credits(m).split(', ');
+  const hit = (name) => m.common.includes(name);
+  return el('p', el('s', m.title), ' ',
+    names.map((name, i) => [i > 0 && ', ', hit(name) ? el('b', `${name} ✓`) : name]).flat(),
+    !m.common.length && ' ✗',
+    el('span.sr', `, ${t(m.common.length ? 'artistRight' : 'artistWrong')}`));
+}
+
 /** Строка ввода с подсказками. Ответ: выбранный из них трек, стрелки и Enter работают как мышь. */
 function typingBox() {
   const answer = (choice) => send({ type: 'answer', n: state.n, choice });
   const list = el('div.found', { id: 'hints', role: 'listbox' });
+  const tries = el('div.tries', { 'aria-live': 'polite' });
   let hits = [];
   let active = 0;
+  let missed = null;
   const mark = () => {
     [...list.children].forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
     if (hits.length) input.setAttribute('aria-activedescendant', `hint${active}`);
@@ -859,9 +871,9 @@ function typingBox() {
   };
   const input = el('input', { type: 'text', placeholder: t('typeTrack'), 'aria-label': t('typeTrack'), role: 'combobox', 'aria-controls': 'hints', 'aria-expanded': 'false', 'aria-autocomplete': 'list', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done',
     oninput: () => {
-      hits = searchTracks(catalog, input.value);
+      hits = searchTracks(catalog.filter((e) => !state.round.misses.some((m) => m.index === e.index)), input.value);
       active = 0;
-      list.replaceChildren(...hits.map((h, i) => el('button', { type: 'button', role: 'option', id: `hint${i}`, tabindex: -1, onclick: () => answer(h.index) }, el('span.text', el('b', h.title), el('span', credits(h))))));
+      list.replaceChildren(...hits.map((h, i) => el('button', { type: 'button', role: 'option', id: `hint${i}`, tabindex: -1, onmousedown: (e) => e.preventDefault(), onclick: () => answer(h.index) }, el('span.text', el('b', h.title), el('span', credits(h))))));
       if (!hits.length && input.value.trim()) list.append(el('p', t('nothingFound')));
       input.setAttribute('aria-expanded', String(hits.length > 0));
       mark();
@@ -880,7 +892,17 @@ function typingBox() {
     },
     onfocus: () => matchMedia('(pointer: coarse)').matches && input.scrollIntoView({ block: 'start' }), // место под клавиатуру
   });
-  return el('div.typing', input, el('button.btn.quiet', { type: 'button', onclick: () => answer(-1) }, t('dontKnow')), list);
+  const box = el('div.typing', input, el('button.btn.quiet', { type: 'button', onclick: () => answer(-1) }, t('dontKnow')), tries, list);
+  /** После промаха строка очищается, а неверный трек остаётся зачёркнутым. */
+  box.update = ({ misses, triesLeft }) => {
+    if (missed === misses.length) return;
+    if (missed !== null) buzz(30);
+    missed = misses.length;
+    tries.replaceChildren(el('span', t('triesLeft', { n: triesLeft })), ...misses.map(missLine));
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+  };
+  return box;
 }
 
 const nextRound = () => send({ type: 'next', n: state.n });
@@ -925,7 +947,8 @@ function round(fresh) {
   }
   const typing = app.querySelector('.typing');
   if (typing && r.mine !== null) typing.replaceWith(el('div.answers', r.options.length ? r.options.map(answerButton) : el('p', t('dontKnow'))));
-  else if (typing && fresh && matchMedia('(pointer: fine)').matches) typing.querySelector('input').focus({ preventScroll: true });
+  else typing?.update(r);
+  if (typing?.isConnected && fresh && matchMedia('(pointer: fine)').matches) typing.querySelector('input').focus({ preventScroll: true });
   app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
     b.disabled = !playing || r.mine !== null || isWatching(self());

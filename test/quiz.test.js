@@ -310,7 +310,7 @@ test('режим «По памяти»: ответ из списка, чужие
   };
   const right = (m, list) => list.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
   const a = await client('anna', '', play(right));
-  const b = await client('boris', '', play((m, list) => (right(m, list) + 1) % list.length));
+  const b = await client('boris', '', play((m, list) => (right(m, list) + 1 + m.round.misses.length) % list.length));
   const v = await client('vera', '', play(() => -1));
   a.send({ type: 'likes', tracks: tracks('A', 12) });
   a.send({ type: 'settings', mode: 'typed', hard: true, rounds: 5 });
@@ -394,4 +394,51 @@ test('дуэль: одному нельзя, предел 30 раундов, в�
   assert.equal(end.n, 30);
   assert.deepEqual(end.players.map((p) => [p.name, p.hearts, p.place]), [['anna', 3, 1], ['boris', 2, 2], ['gleb', 0, 3]]);
   assert.ok(late.last.players[2].stats.marks.every((m) => m === 'out'));
+});
+
+test('«По памяти»: три попытки, повтор не считается, время после промаха это «мимо»', async (t) => {
+  const { client } = await setup(t);
+  let list;
+  const right = (m) => list.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+  const wrong = (m, k) => (right(m) + k) % list.length;
+  const a = await client('anna');
+  const b = await client('boris', '', (m, c) => { // промахивается трижды в каждом раунде
+    if (m.type === 'catalog') list = m.tracks;
+    if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice: wrong(m, m.round.misses.length + 1) });
+  });
+  a.send({ type: 'likes', tracks: tracks('A', 12) });
+  a.send({ type: 'settings', mode: 'typed', rounds: 5 });
+  a.send({ type: 'start' });
+  const start = await a.until((m) => m.phase === 'play');
+  assert.deepEqual([start.round.misses, start.round.triesLeft], [[], 3]);
+  for (let i = 0; i < 4; i++) a.send({ type: 'answer', n: 1, choice: wrong(start, 1) });
+  const miss = await a.until((m) => m.round?.misses.length === 1);
+  assert.deepEqual([miss.round.triesLeft, miss.round.mine, miss.round.misses[0].title], [2, null, list[wrong(start, 1)].title]);
+  a.send({ type: 'answer', n: 1, choice: right(start) });
+  const first = await a.until((m) => m.phase === 'reveal');
+  assert.deepEqual(first.players.map((p) => p.stats.marks), [['right'], ['wrong']]);
+  assert.deepEqual([first.round.options.length, first.round.options[1].title], [2, list[wrong(start, 3)].title]);
+  assert.ok(b.all.filter((m) => m.phase === 'play').every((m) => m.round.correct === null));
+
+  const second = await a.until((m) => m.phase === 'play' && m.n === 2);
+  a.send({ type: 'answer', n: 2, choice: wrong(second, 1) });
+  a.send({ type: 'answer', n: 2, choice: -1 });
+  const after = await a.until((m) => m.phase === 'reveal' && m.n === 2);
+  assert.equal(after.round.options[after.round.mine].title, list[wrong(second, 1)].title);
+});
+
+test('«По памяти»: после промаха видно, какие исполнители совпали', async (t) => {
+  const { client } = await setup(t);
+  let list;
+  const a = await client('anna', '', (m) => { if (m.type === 'catalog') list = m.tracks; });
+  const songs = [['One', 'Eminem', 'Eminem, Dido'], ['Two', 'Drake', 'Drake, EMINEM'], ['Three', 'Queen', null], ['Four', 'Dido', 'Dido']];
+  a.send({ type: 'likes', tracks: songs.map(([title, artist, artists]) => ({ title, artist, artists })) });
+  a.send({ type: 'settings', mode: 'typed', rounds: 5 });
+  a.send({ type: 'start' });
+  const m = await a.until((s) => s.phase === 'play');
+  const answer = list.find((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`)).title;
+  const guess = { One: 'Two', Two: 'One', Three: 'Four', Four: 'One' }[answer];
+  a.send({ type: 'answer', n: 1, choice: list.findIndex((o) => o.title === guess) });
+  const { round } = await a.until((s) => s.round?.misses.length === 1);
+  assert.deepEqual(round.misses[0].common, { One: ['EMINEM'], Two: ['Eminem'], Three: [], Four: ['Dido'] }[answer]);
 });
