@@ -1,11 +1,14 @@
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar'];
+export const MODES = ['liked', 'similar', 'notes', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 6; // столько людей Spotify пускает в личное приложение: владелец и 5 друзей
 const MAX_LIKES = 5000;
 const MIN_TRACKS = 4;
+const MIN_OWNERS = 3; // вдвоём «Чей лайк» решается без музыки
+const BLUFF_POINTS = 200;
+const COLORS = 6;
 
 const randomInt = (n) => Math.floor(Math.random() * n);
 
@@ -26,14 +29,17 @@ export function sanitizeLikes(raw) {
     const t = { title: text(item?.title, 200), artist: text(item?.artist, 200) };
     if (t.title && t.artist) {
       const isrc = /^[A-Z0-9]{12}$/.test(item.isrc) ? item.isrc : null;
-      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, isrc });
+      const id = /^[A-Za-z0-9]{22}$/.test(item.id) ? item.id : null;
+      seen.set(trackKey(t), { title: cleanTitle(t.title), artist: t.artist, isrc, id });
     }
   }
   return seen;
 }
 
+const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
+
 export class Room {
-  constructor(code, music, { loadMs = 6000, revealMs = 7000 } = {}) {
+  constructor(code, music, { loadMs = 6000, revealMs = 8000 } = {}) {
     Object.assign(this, { code, music, loadMs, revealMs });
     this.players = new Map();
     this.hostId = null;
@@ -44,6 +50,7 @@ export class Room {
     this.n = 0;
     this.notice = null;
     this.gameId = 0;
+    this.history = [];
     this.touched = Date.now();
   }
 
@@ -56,7 +63,9 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), score: 0 };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || 'Игрок', likes: new Map(), score: 0, stats: newStats() };
+      const taken = new Set([...this.players.values()].map((q) => q.color));
+      p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
     }
     p.send = send;
@@ -152,11 +161,17 @@ export class Room {
       this.toLobby(`Нужно хотя бы ${MIN_TRACKS} трека на всех. Лайкните что-нибудь в Spotify и обновите лайки.`);
       return;
     }
+    this.contenders = this.online().filter((p) => p.likes.size).map((p) => p.id);
+    if (this.settings.mode === 'whose' && this.contenders.length < MIN_OWNERS) {
+      this.toLobby(`Для режима «Чей лайк» нужны хотя бы ${MIN_OWNERS} игрока с лайками.`);
+      return;
+    }
     this.gameId++;
     this.n = 0;
+    this.history = [];
     this.notice = null;
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
-    for (const p of this.players.values()) p.score = 0;
+    for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats() });
     this.queues = null;
     this.next = this.prepare();
     this.nextRound(this.gameId);
@@ -169,7 +184,8 @@ export class Room {
     if (!this.queues) {
       const byOwner = new Map();
       for (const t of this.pool.values()) {
-        if (this.settings.mode === 'liked' && this.used.has(t.key)) continue;
+        if (this.settings.mode !== 'similar' && this.used.has(t.key)) continue;
+        if (this.settings.mode === 'whose' && t.owners.length >= this.contenders.length) continue; // лайкнули все
         for (const o of t.owners) byOwner.set(o, [...(byOwner.get(o) ?? []), t]);
       }
       this.queues = shuffle([...byOwner.entries()].map(([owner, list]) => ({ owner, list: shuffle(list) })));
@@ -198,13 +214,27 @@ export class Room {
         this.used.clear(); // всё уже звучало, начинаем пул заново
         continue;
       }
-      const round = await (this.settings.mode === 'similar' ? this.similarRound(pick) : this.likedRound(pick)).catch(() => null);
+      const round = await this.pickRound(pick).catch(() => null);
       if (round) {
         this.used.add(round.answer.key);
         return round;
       }
     }
     return null;
+  }
+
+  pickRound(pick) {
+    if (this.settings.mode === 'similar') return this.similarRound(pick);
+    if (this.settings.mode === 'whose') return this.whoseRound(pick);
+    return this.likedRound(pick);
+  }
+
+  async whoseRound({ track }) {
+    const media = await this.music.preview(track);
+    if (!media) return null;
+    const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
+    const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
+    return this.makeRound(track, options, correct, media, { kind: 'whose', names: track.owners.map((o) => this.names.get(o)) }, track.owners);
   }
 
   async likedRound({ track }) {
@@ -214,7 +244,7 @@ export class Room {
     if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await this.music.similar(track))]);
     if (options.length < 3) return null;
     const names = track.owners.map((o) => this.names.get(o)).filter(Boolean);
-    return this.makeRound(track, options, media, { kind: 'liked', names });
+    return this.trackRound(track, options, media, { kind: 'liked', names });
   }
 
   async similarRound({ track, owner }) {
@@ -225,7 +255,7 @@ export class Room {
     if (options.length < 3) return null;
     const media = await this.music.previewById(answer.id);
     if (!media) return null;
-    return this.makeRound(answer, options, media, { kind: 'similar', names: [this.names.get(owner)], artist: track.artist });
+    return this.trackRound(answer, options, media, { kind: 'similar', names: [this.names.get(owner)], artist: track.artist });
   }
 
   /** Три неверных варианта: сначала разные артисты, повторы артиста только если не хватает. */
@@ -245,14 +275,22 @@ export class Room {
     return [...first, ...rest].slice(0, 3);
   }
 
-  makeRound(answer, wrong, media, origin) {
+  trackRound(answer, wrong, media, origin) {
     const options = shuffle([answer, ...wrong]);
+    const shown = options.map((o) => ({ title: o.title, artist: o.artist }));
+    return this.makeRound(answer, shown, [options.indexOf(answer)], media, origin);
+  }
+
+  /** bluffers: кому ответ известен заранее (владельцы лайка), они получают очки за чужие ошибки. */
+  makeRound(answer, options, correct, media, origin, bluffers = []) {
+    const { title, artist, id = null } = answer;
     return {
-      answer: { key: answer.key ?? trackKey(answer), title: answer.title, artist: answer.artist, cover: media.cover },
+      answer: { key: answer.key ?? trackKey(answer), title, artist, cover: media.cover, id: origin.kind === 'similar' ? null : id, isrc: answer.isrc ?? media.isrc ?? null },
       audio: media.audio,
-      options: options.map((o) => ({ title: o.title, artist: o.artist })),
-      correct: options.indexOf(answer),
+      options,
+      correct,
       origin,
+      bluffers: new Set(bluffers),
       ready: new Set(),
       answers: new Map(),
     };
@@ -308,11 +346,12 @@ export class Room {
 
   answer(p, { n, choice }) {
     if (this.phase !== 'play' || n !== this.n || this.round.answers.has(p.id)) return;
-    if (!Number.isInteger(choice) || choice < 0 || choice > 3) return;
+    if (!Number.isInteger(choice) || choice < 0 || choice >= this.round.options.length) return;
     const total = this.settings.seconds * 1000;
-    const left = Math.max(0, 1 - (Date.now() - this.startedAt) / total);
-    const points = choice === this.round.correct ? Math.round(500 + 500 * left) : 0;
-    this.round.answers.set(p.id, { choice, points });
+    const ms = Math.min(total, Date.now() - this.startedAt);
+    const right = !this.round.bluffers.has(p.id) && this.round.correct.includes(choice);
+    const points = right ? Math.round(1000 - (500 * ms) / total) : 0;
+    this.round.answers.set(p.id, { choice, points, right, ms });
     this.broadcast();
     this.checkAnswers();
   }
@@ -326,13 +365,36 @@ export class Room {
   reveal() {
     if (this.phase !== 'play') return;
     this.phase = 'reveal';
-    for (const [id, a] of this.round.answers) {
-      const p = this.players.get(id);
-      if (p) p.score += a.points;
-    }
+    const { answers, bluffers, answer } = this.round;
+    const fooled = [...answers].filter(([id, a]) => !bluffers.has(id) && !a.right).length;
+    const before = this.places();
+    for (const p of this.players.values()) this.settle(p, answers.get(p.id), bluffers.has(p.id), fooled);
+    const after = this.places();
+    for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
+    this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
     const { gameId } = this;
     this.after(this.revealMs, () => this.nextRound(gameId));
     this.broadcast();
+  }
+
+  settle(p, a, bluffer, fooled) {
+    const s = p.stats;
+    p.gained = bluffer ? fooled * BLUFF_POINTS : (a?.points ?? 0);
+    p.score += p.gained;
+    while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
+    s.marks.push(bluffer ? 'own' : a?.right ? 'right' : a ? 'wrong' : 'none');
+    if (bluffer) return;
+    s.streak = a?.right ? s.streak + 1 : 0;
+    s.best = Math.max(s.best, s.streak);
+    if (a?.right) {
+      s.right++;
+      s.ms += a.ms;
+    }
+  }
+
+  places() {
+    const scores = [...this.players.values()].map((p) => p.score);
+    return new Map([...this.players.values()].map((p) => [p.id, 1 + scores.filter((s) => s > p.score).length]));
   }
 
   // ---------- что видит игрок ----------
@@ -340,6 +402,8 @@ export class Room {
   view(p) {
     const r = this.round;
     const open = this.phase === 'reveal';
+    const places = this.places();
+    const shown = ({ key, title, artist, cover, id, isrc }) => ({ title, artist, cover, id, isrc, liked: p.likes.has(key) });
     return {
       type: 'state',
       code: this.code,
@@ -352,22 +416,40 @@ export class Room {
       players: [...this.players.values()].map((q) => ({
         id: q.publicId,
         name: q.name,
+        color: q.color,
+        place: places.get(q.id),
         host: q.id === this.hostId,
         online: Boolean(q.send),
         likes: q.likes.size,
         score: q.score,
         answered: r?.answers.has(q.id) ?? false,
-        gained: open ? (r.answers.get(q.id)?.points ?? 0) : null,
+        gained: open ? (q.gained ?? 0) : null,
+        ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
+        stats: {
+          right: q.stats.right,
+          total: q.stats.marks.filter((m) => m !== 'own').length,
+          streak: q.stats.streak,
+          best: q.stats.best,
+          avgMs: q.stats.right ? Math.round(q.stats.ms / q.stats.right) : null,
+          marks: q.stats.marks,
+          move: open ? q.stats.move : 0,
+        },
       })),
       round: r && {
         audio: r.audio,
+        kind: this.settings.mode,
+        bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
+        // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
+        about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
         options: this.phase === 'loading' ? null : r.options,
         mine: r.answers.get(p.id)?.choice ?? null,
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,
         correct: open ? r.correct : null,
-        answer: open ? { title: r.answer.title, artist: r.answer.artist, cover: r.answer.cover } : null,
+        answer: open ? shown(r.answer) : null,
+        picks: open ? r.options.map((_, i) => [...r.answers].filter(([, a]) => a.choice === i).map(([id]) => this.players.get(id)?.publicId)) : null,
         origin: open ? r.origin : null,
       },
+      history: this.phase === 'final' ? this.history.map((h) => ({ ...shown(h), right: h.right })) : null,
     };
   }
 

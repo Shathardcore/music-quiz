@@ -50,7 +50,7 @@ const answerWith = (choice) => (m, c) => {
   if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
 };
 
-for (const mode of ['liked', 'similar']) {
+for (const mode of ['liked', 'similar', 'notes']) {
   test(`игра целиком, режим ${mode}`, async (t) => {
     const { client } = await setup(t);
     const a = await client('anna', '', answerWith(0));
@@ -68,14 +68,14 @@ for (const mode of ['liked', 'similar']) {
     for (const m of reveals) {
       const { options, correct, answer, origin } = m.round;
       assert.equal(new Set(options.map((o) => o.title)).size, 4);
-      assert.equal(options[correct].title, answer.title);
+      assert.equal(options[correct[0]].title, answer.title);
       assert.equal(origin.names.length, 1);
-      assert.equal(/^[AB] song/.test(answer.title), mode === 'liked');
+      assert.equal(/^[AB] song/.test(answer.title), mode !== 'similar');
     }
     assert.equal(new Set(reveals.map((m) => m.round.answer.title)).size, 5);
     // Оба владельца попадают в игру, хотя лайков у них 50 и 3.
     assert.equal(new Set(reveals.flatMap((m) => m.round.origin.names)).size, 2);
-    const anna = reveals.filter((m) => m.round.correct === 0).length;
+    const anna = reveals.filter((m) => m.round.correct[0] === 0).length;
     const score = end.players.find((p) => p.name === 'anna').score;
     assert.ok(anna ? score > 900 * anna && score <= 1000 * anna : score === 0);
   });
@@ -133,7 +133,7 @@ test('названия', () => {
 test('лайки из ответа Spotify', () => {
   const item = (name, artist, extra = {}) => ({ track: { name, artists: [{ name: artist }], ...extra } });
   const got = toTracks([item('Перемен', 'Кино', { external_ids: { isrc: 'GBDUW0000053' } }), item('mp3', 'Я', { is_local: true }), { track: null }]);
-  assert.deepEqual(got, [{ title: 'Перемен', artist: 'Кино', isrc: 'GBDUW0000053' }]);
+  assert.deepEqual(got, [{ title: 'Перемен', artist: 'Кино', isrc: 'GBDUW0000053', id: undefined }]);
   const [clean] = sanitizeLikes([{ title: 'a', artist: 'b', isrc: '../search?q=1' }]).values();
   assert.equal(clean.isrc, null);
 });
@@ -144,4 +144,58 @@ test('в комнату помещается шесть человек', async (
   for (let i = 1; i < 6; i++) await client(`p${i}`, a.last.code);
   const extra = await client('p6', a.last.code);
   assert.equal(extra.joined, null);
+});
+
+test('режим «Чей лайк»: варианты, блеф, таблица и кто что выбрал', async (t) => {
+  const { client } = await setup(t);
+  const seen = [];
+  // anna всегда выбирает первого, boris и vera второго
+  const a = await client('anna', '', answerWith(0));
+  const b = await client('boris', '', answerWith(1));
+  a.send({ type: 'likes', tracks: tracks('anna', 9) });
+  b.send({ type: 'likes', tracks: tracks('boris', 9) });
+  a.send({ type: 'settings', mode: 'whose', rounds: 5 });
+  a.send({ type: 'start' });
+  await a.until((m) => /3 игрока/.test(m.notice));
+  const v = await client('vera', '', (m, c) => {
+    if (m.phase === 'play') seen.push(m.round);
+    answerWith(1)(m, c);
+  });
+  v.send({ type: 'likes', tracks: tracks('vera', 9) });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  for (const m of a.all.filter((s) => s.phase === 'reveal')) {
+    const owner = m.round.answer.title.split(' ')[0];
+    const { correct, options, picks } = m.round;
+    assert.deepEqual(options.map((o) => o.title), ['anna', 'boris', 'vera']);
+    assert.deepEqual(correct.map((i) => options[i].title), [owner]);
+    const id = Object.fromEntries(m.players.map((p) => [p.name, p.id]));
+    assert.deepEqual([picks[0], picks[1].toSorted(), picks[2]], [[id.anna], [id.boris, id.vera].toSorted(), []]);
+    const gained = Object.fromEntries(m.players.map((p) => [p.name, p.gained]));
+    if (owner === 'anna') assert.deepEqual(gained, { anna: 400, boris: 0, vera: 0 });
+    if (owner === 'vera') assert.deepEqual(gained, { anna: 0, boris: 0, vera: 400 });
+    if (owner === 'boris') assert.ok(gained.boris === 200 && gained.anna === 0 && gained.vera > 900);
+    assert.equal(m.players.find((p) => p.name === owner).stats.marks.at(-1), 'own');
+  }
+  // Блеф виден только владельцу, правильный ответ до конца раунда не виден никому.
+  assert.ok(seen.every((r) => r.correct === null && r.picks === null && r.bluff === r.about.title.startsWith('vera')));
+  assert.equal(end.history.length, 5);
+  assert.ok(end.history.every((h) => h.liked === h.title.startsWith('anna')));
+  for (const p of end.players) assert.equal(p.stats.marks.length, 5);
+});
+
+test('таблица: серии, время и точность', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna', '', (m, c) => {
+    if (m.phase !== 'play' || m.round.mine !== null) return;
+    const right = m.round.options.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+    c.send({ type: 'answer', n: m.n, choice: m.n === 3 ? (right + 1) % 4 : right });
+  });
+  a.send({ type: 'likes', tracks: tracks('A', 12) });
+  a.send({ type: 'settings', rounds: 5 });
+  a.send({ type: 'start' });
+  const { stats } = (await a.until((m) => m.phase === 'final')).players[0];
+  assert.deepEqual(stats.marks, ['right', 'right', 'wrong', 'right', 'right']);
+  assert.deepEqual([stats.right, stats.total, stats.streak, stats.best], [4, 5, 2, 2]);
+  assert.ok(stats.avgMs >= 0 && stats.avgMs < 500);
 });

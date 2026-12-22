@@ -96,9 +96,9 @@ export function createMusic() {
   /** Отрывок для трека: {audio, cover} или null. Ссылки Deezer живут минуты, не кешировать. */
   async function preview(track) {
     const d = await findOnDeezer(track).catch(() => null);
-    if (d?.preview) return { audio: d.preview, cover: d.album?.cover_medium ?? null };
+    if (d?.preview) return { audio: d.preview, cover: d.album?.cover_big ?? null };
     const i = await findOnItunes(track).catch(() => null);
-    if (i) return { audio: i.previewUrl, cover: i.artworkUrl100?.replace('100x100', '300x300') ?? null };
+    if (i) return { audio: i.previewUrl, cover: i.artworkUrl100?.replace('100x100', '500x500') ?? null };
     return null;
   }
 
@@ -123,7 +123,7 @@ export function createMusic() {
 
   async function previewById(id) {
     const t = await deezer(`/track/${id}`).catch(() => null);
-    return t?.preview ? { audio: t.preview, cover: t.album?.cover_medium ?? null } : null;
+    return t?.preview ? { audio: t.preview, cover: t.album?.cover_big ?? null, isrc: t.isrc } : null;
   }
 
   return { preview, similar, previewById };
