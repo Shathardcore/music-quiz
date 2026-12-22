@@ -901,7 +901,7 @@ function typingBox() {
   let active = 0;
   let missed = null;
   const mark = () => {
-    [...list.children].forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
+    list.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-selected', String(i === active)));
     if (hits.length) input.setAttribute('aria-activedescendant', `hint${active}`);
     else input.removeAttribute('aria-activedescendant');
   };
@@ -910,7 +910,7 @@ function typingBox() {
       hits = searchTracks(catalog.filter((e) => !state.round.misses.some((m) => m.index === e.index)), input.value);
       active = 0;
       list.replaceChildren(...hits.map((h, i) => el('button', { type: 'button', role: 'option', id: `hint${i}`, tabindex: -1, onmousedown: (e) => e.preventDefault(), onclick: () => answer(h.index) }, el('span.text', el('b', h.title), el('span', credits(h))))));
-      if (!hits.length && input.value.trim()) list.append(el('p', t('nothingFound')));
+      if (!hits.length && input.value.trim()) list.append(el('p.none', t('nothingFound')));
       input.setAttribute('aria-expanded', String(hits.length > 0));
       mark();
     },
@@ -928,7 +928,7 @@ function typingBox() {
     },
     onfocus: () => matchMedia('(pointer: coarse)').matches && input.scrollIntoView({ block: 'start' }), // место под клавиатуру
   });
-  const box = el('div.typing', input, el('button.btn.quiet', { type: 'button', onclick: () => answer(-1) }, t('dontKnow')), tries, list);
+  const box = el('div.typing', input, el('button.btn.quiet', { type: 'button', onclick: () => answer(-1) }, t('dontKnow')), list, tries);
   /** После промаха строка очищается, а неверный трек остаётся зачёркнутым. */
   box.update = ({ misses, triesLeft }) => {
     if (missed === misses.length) return;
