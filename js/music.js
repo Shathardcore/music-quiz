@@ -135,6 +135,13 @@ export function createMusic() {
     return data.find((a) => sameArtist(a.name, track.artist));
   }
 
+  /** Сколько у артиста фанатов в Deezer. */
+  async function fans(track) {
+    const artist = await artistOf(track);
+    const { nb_fan: count, picture_medium: picture } = artist ? await deezer(`/artist/${artist.id}`) : {};
+    return count ? { artist: track.artist, fans: count, picture: picture ?? null } : null;
+  }
+
   /** Другие популярные треки того же артиста. */
   async function sameArtistTracks(track) {
     const artist = await artistOf(track);
@@ -175,5 +182,5 @@ export function createMusic() {
     return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
-  return { findArtists, artistTracks, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
+  return { findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
 }

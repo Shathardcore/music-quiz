@@ -133,6 +133,14 @@ const TEXT = {
   popular3About: ['Что из трёх чаще слушают', 'Що з трьох частіше слухають', 'Which of 3 is played more'],
   popular4About: ['Что из четырёх популярнее', 'Що з чотирьох популярніше', 'Which of 4 is played more'],
   listenTo: ['Слушать трек {n}', 'Слухати трек {n}', 'Listen to track {n}'],
+  mostPopular: ['Самый популярный', 'Найпопулярніший', 'Most popular'],
+  higher: ['Выше или ниже', 'Вище чи нижче', 'Higher or lower'],
+  higherAbout: ['Артист выше прошлого?', 'Артист вище за минулого?', 'Is the next artist bigger?'],
+  higherAsk: ['Популярнее прошлого?', 'Популярніше за попереднього?', 'More popular than the last?'],
+  wayUp: ['Выше', 'Вище', 'Higher'],
+  wayDown: ['Ниже', 'Нижче', 'Lower'],
+  fans: ['{n} фанатов', '{n} фанатів', '{n} fans'],
+  oneMiss: ['До первой ошибки', 'До першої помилки', 'Until the first miss'],
   tracksAmong: ['Треков', 'Треків', 'Tracks'],
   typeTrack: ['Трек или артист', 'Трек або артист', 'Track or artist'],
   nothingFound: ['Ничего не найдено', 'Нічого не знайдено', 'Nothing found'],
@@ -279,5 +287,8 @@ export function t(key, values = {}) {
 }
 
 export const number = (value, digits = 0) => value.toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+
+/** 1,2 млн, 340 тыс. */
+export const compact = (value) => value.toLocaleString(lang, { notation: 'compact', maximumSignificantDigits: 2 });
 
 export const texts = TEXT; // для тестов

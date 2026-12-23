@@ -722,6 +722,46 @@ test('«Что популярнее»: верный вариант самый п
   }
 });
 
+const manyFans = { ...fakeMusic, fans: async (x) => ({ artist: x.artist, fans: 1000 * 2 ** Number(x.artist.slice(1)), picture: null }), similar: async () => [] };
+const manyArtists = Array.from({ length: 12 }, (_, i) => ({ title: `Song ${i}`, artist: `A${i}` }));
+
+test('«Выше или ниже» одному: новый артист становится прошлым, ошибка заканчивает серию', async (t) => {
+  const { client } = await setup(t, manyFans, { solo: true });
+  const a = await client('anna');
+  a.send({ type: 'likes', tracks: manyArtists });
+  a.send({ type: 'settings', mode: 'popular', higher: true });
+  a.send({ type: 'start' });
+  let before = null;
+  for (let n = 1; n <= 4; n++) {
+    const { round, players } = await a.until((m) => m.phase === 'play' && m.n === n);
+    assert.equal(round.kind, 'higher');
+    assert.equal(players[0].hearts, 1);
+    assert.equal(round.versus.next.fans, null); // ответ заранее не приходит
+    if (before) assert.deepEqual(round.versus.prev, before);
+    const up = 2 ** Number(round.versus.next.artist.slice(1)) * 1000 > round.versus.prev.fans;
+    const right = up ? 0 : 1;
+    a.send({ type: 'answer', n, choice: n < 4 ? right : 1 - right });
+    const open = (await a.until((m) => m.phase === 'reveal' && m.n === n)).round;
+    assert.deepEqual(open.correct, [right]);
+    before = open.versus.next;
+    a.send({ type: 'next', n });
+  }
+  const end = await a.until((m) => m.phase === 'final');
+  assert.equal(end.players[0].stats.right, 3);
+});
+
+test('«Выше или ниже» в комнате: раунды по настройке, ошибка игру не заканчивает', async (t) => {
+  const { client } = await setup(t, manyFans);
+  const a = await client('anna');
+  a.send({ type: 'likes', tracks: manyArtists });
+  a.send({ type: 'settings', mode: 'popular', higher: true });
+  a.send({ type: 'start' });
+  const [, open] = await untilReveal(a, 1);
+  assert.equal(open.options.length, 2);
+  const next = await a.until((m) => m.phase === 'play' && m.n === 2);
+  assert.equal(next.duel, false);
+});
+
 test('«Задом наперёд» берёт отрывок, который можно развернуть', async (t) => {
   const { client } = await setup(t, { ...fakeMusic, reversible: async () => ({ audio: 'https://x/open.mp3', cover: null }) });
   const a = await client('anna');

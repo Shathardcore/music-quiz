@@ -1,7 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
-import { LANGS, getLang, number, setLang, t } from './i18n.js';
+import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
@@ -18,6 +18,7 @@ const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'po
 const NO_DUEL = ['whose']; // владелец лайка там не угадывает
 const NO_HARD = ['cover', 'popular', 'typed', 'whose']; // варианты там не песни одного артиста, хард не действует
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
+const TOP_MODES = SOLO_MODES.flatMap((id) => (id === 'popular' ? [id, 'higher'] : id)); // у «Выше или ниже» своя таблица
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
 // ---------- мелочи ----------
@@ -931,7 +932,7 @@ const isWatching = (p) => state.duel && !p.hearts && !p.lost; // выбыл в �
 
 /** Сердечки дуэли. Только что потерянное отрывается и падает. В таблице больше трёх не помещается, там одно и число. */
 function hearts({ hearts: left, lost }, short = false) {
-  const total = state.settings.hearts;
+  const total = isSeries() ? 1 : state.settings.hearts;
   const brief = short && total > 3;
   return el('span.hearts', { role: 'img', 'aria-label': t('livesLeft', { n: left }) }, brief && el('b', String(left)), Array.from({ length: brief ? 1 : total }, (_, i) => {
     if (brief) i += Math.max(0, left - 1);
@@ -990,8 +991,10 @@ function segment(name, values, label = String) {
 
 const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.includes(mode);
 const duelName = () => (state.solo ? 'endless' : 'duel'); // в игре одному те же сердечки, но раунды без конца
-const isDuel = () => state.settings.duel && !NO_DUEL.includes(state.settings.mode);
-const modeName = () => [t(state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
+const isHigher = (mode = state.settings.mode) => mode === 'popular' && state.settings.higher;
+const isSeries = (mode) => Boolean(state.solo) && isHigher(mode); // до первой ошибки
+const isDuel = (mode = state.settings.mode) => isSeries(mode) || (state.settings.duel && !NO_DUEL.includes(mode));
+const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
 
 /** Рубильник hard или duel: рычаг опущен на контакт, значит включено. */
 function powerSwitch(name, label = name) {
@@ -1003,7 +1006,7 @@ function powerSwitch(name, label = name) {
 /** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
 function aboutMode(id) {
   const picked = id === 'artists' && state.settings.artists.map((a) => a.name).join(', ');
-  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${{ backwards: state.settings.twist, popular: `popular${state.settings.among}` }[id] ?? id}About`);
+  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${{ backwards: state.settings.twist, popular: state.settings.higher ? 'higher' : `popular${state.settings.among}` }[id] ?? id}About`);
 }
 
 function lobby(fresh) {
@@ -1025,7 +1028,7 @@ function lobby(fresh) {
               } }, el('b', t(id)), el('span', aboutMode(id))))), el('p.modeabout', { 'data-about': '' })),
         el('section.panel', { 'data-page': 'setup' },
             el('h2', t('settings')),
-            el('div.switches', powerSwitch('hard'), powerSwitch('duel', duelName())),
+            el('div.switches', powerSwitch('hard'), el('div.choice', { 'data-higher': '' }, segment('higher', [false, true], (v) => t(v ? 'higher' : 'mostPopular'))), powerSwitch('duel', duelName())),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
@@ -1052,13 +1055,17 @@ function lobby(fresh) {
   for (const [name, on, banned] of [['hard', isHard(), NO_HARD], ['duel', isDuel(), NO_DUEL]]) {
     const b = $(`[data-switch=${name}]`);
     if (!b) continue;
-    const off = banned.includes(state.settings.mode);
+    const off = banned.includes(state.settings.mode) || (name === 'duel' && isSeries());
     b.setAttribute('aria-checked', String(on));
     b.classList.toggle('off', off);
     b.disabled = !state.isHost || off;
   }
   for (const id of ['artists', 'backwards', 'popular']) $(`[data-value=${id}] span`).textContent = aboutMode(id);
-  $('[data-among]').hidden = state.settings.mode !== 'popular';
+  // В «Что популярнее» харда нет, на его месте выбор вопроса.
+  $('[data-switch=hard]').hidden = state.settings.mode === 'popular';
+  $('[data-higher]').hidden = state.settings.mode !== 'popular';
+  $('[data-switch=duel] span').lastChild.textContent = t(isSeries() ? 'oneMiss' : `${duelName()}About`);
+  $('[data-among]').hidden = state.settings.mode !== 'popular' || isHigher();
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
@@ -1071,7 +1078,7 @@ function lobby(fresh) {
   if (state.solo) {
     $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
       const best = record(mode);
-      return el(best ? 'li' : 'li.empty', el('span.who', t(mode)), el(best ? 'b.points' : 'span', best ? String(best) : t('notYet')));
+      return el(best ? 'li' : 'li.empty', el('span.who', t(isHigher(mode) ? 'higher' : mode)), el(best ? 'b.points' : 'span', best ? String(best) : t('notYet')));
     }));
     return;
   }
@@ -1082,8 +1089,8 @@ function lobby(fresh) {
 
 // Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
-const recordName = (mode) => (isHard(mode) ? `${mode}-hard` : mode);
-const recordKey = (mode) => `${recordName(mode)}:${isDuel() ? 'endless' : state.settings.rounds}:${state.settings.seconds}`;
+const recordName = (mode) => (isHigher(mode) ? 'higher' : isHard(mode) ? `${mode}-hard` : mode);
+const recordKey = (mode) => `${recordName(mode)}:${isDuel(mode) ? 'endless' : state.settings.rounds}:${state.settings.seconds}`;
 const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 
 /** Запоминает счёт, если он лучше прежнего. */
@@ -1120,7 +1127,10 @@ function topDialog() {
     choose(id);
     load();
   } }, text)));
-  const modes = tabs(Object.fromEntries(SOLO_MODES.map((id) => [id, t(id)])), () => mode, (id) => (mode = id));
+  const modes = tabs(Object.fromEntries(TOP_MODES.map((id) => [id, t(id)])), () => mode, (id) => {
+    mode = id;
+    if (id === 'higher') endless = true; // там одна серия, раундов нет
+  });
   const kinds = tabs({ rounds: t('rounds'), endless: t('endless') }, () => (endless ? 'endless' : 'rounds'), (id) => (endless = id === 'endless'));
   const list = el('div.toplist', { 'aria-live': 'polite' });
   const own = el('ol.people.own');
@@ -1144,6 +1154,7 @@ function topDialog() {
     for (const b of kinds.children) {
       const long = b.dataset.topId === 'endless';
       b.setAttribute('aria-pressed', String(long === endless));
+      b.disabled = mode === 'higher' && !long;
       if (counts) b.classList.toggle('blank', !counts.some((c) => c.mode === mode && c.endless === long));
     }
   }
@@ -1210,7 +1221,7 @@ function topDialog() {
 /** После игры: место игрока рядом с кнопкой таблицы. */
 function topLine() {
   const place = el('span');
-  const { mode } = state.settings;
+  const mode = isHigher() ? 'higher' : state.settings.mode;
   const endless = isDuel();
   if (online.joined()) {
     syncRecords().then(() => online.top(mode, endless)).then(({ me: mine, total }) => {
@@ -1415,10 +1426,20 @@ function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
-  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular' }[r.kind] ?? 'whatPlays'))];
+  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular', higher: 'higherAsk' }[r.kind] ?? 'whatPlays'))];
+}
+
+/** «Выше или ниже»: прошлый артист с числом фанатов и новый, у него число видно после ответа. */
+function versus({ prev, next }) {
+  const card = ({ artist, picture, fans }) => el('div.rival', el('img', { src: picture ?? 'icon.svg', alt: '' }), el('b', artist), el('span', fans ? t('fans', { n: compact(fans) }) : '?'));
+  return el('div.versus', card(prev), card(next));
 }
 
 function answerButton(o, i) {
+  if (o.way) {
+    return el('button.answer.way', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
+      el('span.key', { 'aria-hidden': 'true' }, String(i + 1)), el('span.text', el('b', `${o.way === 'up' ? `▲ ${t('wayUp')}` : `▼ ${t('wayDown')}`}`)), el('span.picks'));
+  }
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el(player ? 'button.answer.person' : 'button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
     player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
@@ -1502,6 +1523,7 @@ function round(fresh) {
         el('div.verdict', { 'aria-live': 'polite' },
           playing ? question(r) : [el('p.big', verdict()), el('p', duelText() || originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
+        r.versus && versus(r.versus),
         playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
       ]);

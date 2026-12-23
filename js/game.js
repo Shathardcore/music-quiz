@@ -14,6 +14,7 @@ const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный отве
 const COLORS = 8;
 const TRIES = 3; // попыток за раунд в режиме «По памяти»
 const TWISTS = ['reverse', 'fast', 'slow']; // что происходит со звуком в режиме backwards
+const FANS_GAP = 1.15; // во сколько раз должно отличаться число фанатов в «Выше или ниже»
 const RANK_GAP = 60_000; // насколько самый популярный трек (0–1 000 000 в Deezer) должен опережать остальные, чтобы ответ был честным
 const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
@@ -87,9 +88,11 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2 };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false };
     this.phase = 'lobby';
     this.used = new Set();
+    this.last = null; // «Выше или ниже»: артист, с которым сравнивают следующего
+    this.heard = new Set(); // и артисты, которые там уже были
     this.round = null;
     this.n = 0;
     this.notice = null; // {key, n}: каждый игрок видит текст на своём языке
@@ -108,7 +111,8 @@ export class Room {
   snapshot() {
     const { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, waiting } = this;
     const players = [...this.players.values()].map(({ send, likes, ...p }) => ({ ...p, here: Boolean(send) || Boolean(waiting?.has(p.id)) }));
-    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, players };
+    const { prev = null, next } = this.round?.versus ?? {};
+    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, players, heard: this.heard, last: phase === 'reveal' ? next ?? null : prev };
   }
 
   /** Прерванный раунд играется заново с другим треком, когда вернутся те, кто был в игре. Первым входит ведущий. */
@@ -228,6 +232,7 @@ export class Room {
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
         if ([2, 3, 4].includes(msg.among)) this.settings.among = msg.among;
+        if (typeof msg.higher === 'boolean') this.settings.higher = msg.higher;
         if (TWISTS.includes(msg.twist)) this.settings.twist = msg.twist;
         if (Array.isArray(msg.artists)) this.settings.artists = sanitizeArtists(msg.artists);
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
@@ -341,7 +346,8 @@ export class Room {
       this.toLobby({ key: 'needOwners', n: MIN_OWNERS });
       return;
     }
-    const duel = this.settings.duel && this.settings.mode !== 'whose';
+    const series = this.solo && this.isHigher(); // одна ошибка заканчивает серию, раунды не нужны
+    const duel = series || (this.settings.duel && this.settings.mode !== 'whose');
     if (duel && !this.solo && this.online().length < 2) {
       this.toLobby({ key: 'needRival' });
       return;
@@ -354,10 +360,12 @@ export class Room {
     this.notice = null;
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
     this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
-    for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: duel ? this.settings.hearts : 0, outAt: 0, lost: false, excused: 0 });
+    for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: series ? 1 : duel ? this.settings.hearts : 0, outAt: 0, lost: false, excused: 0 });
     this.catalog = this.settings.mode === 'typed' ? catalogOf(this.pool) : null;
     this.save('pool', this.pool);
     this.online().forEach((p) => this.sendCatalog(p));
+    this.last = null;
+    this.heard.clear();
     this.queues = null;
     this.next = this.prepare();
     this.nextRound(this.gameId);
@@ -397,6 +405,7 @@ export class Room {
         if (recycled) return null;
         recycled = true;
         this.queues = null;
+        this.heard.clear();
         this.used.clear(); // всё уже звучало, начинаем пул заново
         continue;
       }
@@ -422,6 +431,7 @@ export class Room {
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
     if (this.settings.mode === 'typed') return this.typedRound(pick);
     if (this.settings.mode === 'cover') return this.coverRound(pick);
+    if (this.isHigher()) return this.higherRound(pick);
     if (this.settings.mode === 'popular') return this.popularRound(pick);
     return this.likedRound(pick);
   }
@@ -481,6 +491,33 @@ export class Room {
     const round = this.makeRound(winner, options, [best], list[best].media, { kind: 'liked', ...this.credit(winner) });
     const clips = list.map((x) => x.media.audio);
     return { ...round, audio: clips[0], clips }; // своим адресом звук ответа выдал бы его
+  }
+
+  isHigher() {
+    return this.settings.mode === 'popular' && this.settings.higher;
+  }
+
+  /** «Выше или ниже»: популярнее ли новый артист прошлого. Угаданный артист сам становится прошлым. */
+  async higherRound({ track }) {
+    // Половина артистов со стороны, иначе у гостя с пятью любимыми они сразу пошли бы по кругу.
+    const near = Math.random() < 0.5 ? shuffle(await this.music.similar(track).catch(() => [])).slice(0, 4) : [];
+    for (const t of [...near, track]) {
+      const name = norm(t.artist);
+      if (this.heard.has(name) || name === norm(this.last?.artist ?? '')) continue;
+      const next = await this.music.fans(t).catch(() => null);
+      if (!next) continue;
+      const prev = this.last;
+      if (prev && Math.max(prev.fans, next.fans) < Math.min(prev.fans, next.fans) * FANS_GAP) continue;
+      const media = await this.media({ ...t, deezer: t.deezer ?? t.id }).catch(() => null);
+      if (!media) continue;
+      this.heard.add(name);
+      this.last = next;
+      if (!prev) continue; // самый первый артист, с ним сравним следующего
+      const origin = t === track ? { kind: 'liked', ...this.credit(track) } : { kind: 'similar', ...this.credit(track), artist: track.artist };
+      const round = this.makeRound(t, [{ way: 'up' }, { way: 'down' }], [next.fans > prev.fans ? 0 : 1], media, origin);
+      return { ...round, versus: { prev, next } };
+    }
+    return null;
   }
 
   /** Отрывок трека. Задом наперёд играет только такой, который браузер может скачать и развернуть. */
@@ -814,7 +851,8 @@ export class Room {
         audio: r.audio,
         clips: r.clips ?? null, // «Что популярнее»: отрывки всех вариантов по порядку
         picture: this.settings.mode === 'cover' ? r.answer.cover : null,
-        kind: this.settings.mode,
+        versus: r.versus && this.phase !== 'loading' ? { prev: r.versus.prev, next: open ? r.versus.next : { ...r.versus.next, fans: null } } : null,
+        kind: this.isHigher() ? 'higher' : this.settings.mode,
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
         saver: this.phase !== 'loading' && r.savers.has(p.id), // трек игрока, но без лайка
         // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
