@@ -888,10 +888,10 @@ const guestDraft = () => ({ artists: visitor?.artists ?? [], list: visitor?.list
 function siteDialog(site, { file, paste }) {
   const host = (way) => new URL(site[way].url()).hostname.replace('www.', '');
   // Оба способа лежат в одной ячейке, поэтому окно не меняет высоту при переключении.
-  const pages = ['open', 'login'].map((way) => el('div.page', { 'data-page-way': way },
+  const pages = ['login', 'open'].map((way) => el('div.page', { 'data-page-way': way },
     el('ol', site[way].steps.map((step) => el('li', t(step, { site: host(way) })))), site[way].note && el('p.toprule', t(site[way].note))));
   const link = el('a.btn', { target: '_blank', rel: 'noopener' });
-  const ways = el('div.seg', { role: 'group' }, ['open', 'login'].map((way) => el('button', { type: 'button', 'data-way': way, onclick: () => choose(way) }, t(`${way}Way`))));
+  const ways = el('div.seg', { role: 'group' }, ['login', 'open'].map((way) => el('button', { type: 'button', 'data-way': way, onclick: () => choose(way) }, t(`${way}Way`))));
   function choose(way) {
     for (const b of ways.children) b.setAttribute('aria-pressed', String(b.dataset.way === way));
     for (const page of pages) page.classList.toggle('gone', page.dataset.pageWay !== way);
@@ -907,7 +907,7 @@ function siteDialog(site, { file, paste }) {
   const box = el('dialog.panel.profile.steps', { 'aria-labelledby': 'stepstitle', onclose: () => box.remove() },
     el('div.tophead', el('h2', { id: 'stepstitle' }, t(site.name)), el('button.btn.small.quiet', { type: 'button', onclick: () => box.close() }, t('close'))),
     ways, el('div.pages', pages), el('div.row', link, back));
-  choose('open');
+  choose('login');
   document.body.append(box);
   box.showModal();
 }
