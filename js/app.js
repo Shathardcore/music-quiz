@@ -94,10 +94,6 @@ async function settlePlayer() {
   await claim(playerId());
 }
 
-// Чем игрок пользуется сейчас: от этого зависит, видна ли рамка фокуса (см. style.css).
-addEventListener('pointerdown', () => document.documentElement.classList.add('pointing'), true);
-addEventListener('keydown', () => document.documentElement.classList.remove('pointing'), true);
-
 // ---------- размер ----------
 
 /** Если что-то шире экрана, телефон отдаляет страницу, и innerHeight растёт. Возвращаем настоящий размер. */
@@ -2332,8 +2328,11 @@ function soloFinal() {
 }
 
 // Кнопку, на которую перешли клавишей Tab, пробел и Enter нажимают как обычно. После мыши фокус случайный.
+// Рамка вокруг выбранной кнопки видна тоже только после Tab.
 let tabbed = false;
-addEventListener('pointerdown', () => (tabbed = false), true);
+const setTabbed = (on) => document.documentElement.classList.toggle('tabbing', (tabbed = on));
+addEventListener('pointerdown', () => setTabbed(false), true);
+addEventListener('keydown', (e) => e.key === 'Tab' && !e.altKey && !e.ctrlKey && setTabbed(true), true);
 let taken = false; // пробел уже сработал, и браузер не должен нажать им кнопку в фокусе
 addEventListener('keyup', (e) => {
   if (taken && e.key === ' ') e.preventDefault();
@@ -2342,12 +2341,12 @@ addEventListener('keyup', (e) => {
 
 // Цифры 1–8 отвечают с клавиатуры, пробел и Enter в игре одному переходят к следующему раунду.
 addEventListener('keydown', (e) => {
-  if (e.key === 'Tab') tabbed = true;
   if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.metaKey && !e.altKey && state?.solo && state.phase === 'reveal' && !document.querySelector('dialog[open]')) {
     if (tabbed && e.target.closest?.('button, a') && !e.target.matches('[aria-keyshortcuts]')) return;
     e.preventDefault();
     taken = true;
     if (e.repeat || e.timeStamp < shownAt) return; // этим же нажатием выбрали ответ
+    setTabbed(false);
     tick();
     nextRound();
     return;
@@ -2356,6 +2355,7 @@ addEventListener('keydown', (e) => {
   if (/^[1-8]$/.test(e.key)) {
     const b = app.querySelectorAll('.answer')[Number(e.key) - 1];
     if (b && !b.disabled) tick();
+    setTabbed(false);
     b?.click();
   }
 });

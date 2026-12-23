@@ -49,9 +49,15 @@ a { color: inherit; }
 button, input { font: inherit; color: inherit; }
 button { user-select: none; -webkit-user-select: none; cursor: pointer; border: 0; background: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 3px solid var(--ochre); outline-offset: 4px; }
-/* После касания или мыши рамка не нужна, даже если фокус поставило открывшееся окно. С клавиатуры она остаётся. */
-.pointing :is(button, a, dialog):focus-visible { outline: none; }
+/* Рамка видна, только когда по странице ходят клавишей Tab (tabbing ставит app.js). У клавиш она идёт и вокруг нижнего края. */
+:root { --focus: var(--cream); --gap: var(--night); }
+.panel, .boardbox, dialog { --focus: var(--night); --gap: var(--paper); }
+:focus-visible { outline: none; }
+.tabbing :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.tabbing :is(.brand, .logo, [data-share]):focus-visible { border-radius: 6px; }
+.tabbing :is(.seg, .tabs, .found) button:focus-visible { outline-offset: -4px; } /* клавиши стоят вплотную, рамка внутри */
+.tabbing :is(.seg, .tabs) button:focus-visible { outline-color: var(--night); }
+.tabbing :is(.btn, .like, .answer):focus-visible { outline: none; --ring: 0 0 0 2px var(--gap), 0 var(--drop) 0 2px var(--gap), 0 0 0 5px var(--focus), 0 var(--drop) 0 5px var(--focus); }
 
 /* Масштаб всего интерфейса под размер окна, его считает fit() в app.js */
 #app, #toast, dialog { zoom: var(--fit); }
@@ -60,15 +66,16 @@ button:disabled { cursor: default; }
 
 /* Клавиша: у неё есть толщина, при нажатии она уходит вниз на всю эту толщину */
 .btn, .like, .answer {
-  --face: var(--ochre); --side: #7f6a24; --depth: 6px;
+  --face: var(--ochre); --side: #7f6a24; --depth: 6px; --drop: var(--depth); --ring: 0 0 #0000;
   background: linear-gradient(#ffffff38, #ffffff00 45%, #00000014), var(--face);
-  box-shadow: inset 0 1px 0 #ffffff8c, inset 0 -1px 0 #00000026, 0 var(--depth) 0 var(--side), 0 calc(var(--depth) + 1px) 1px #0b1209, 0 calc(var(--depth) + 8px) 16px #0b120973;
+  box-shadow: inset 0 1px 0 #ffffff8c, inset 0 -1px 0 #00000026, 0 var(--depth) 0 var(--side), var(--ring), 0 calc(var(--depth) + 1px) 1px #0b1209, 0 calc(var(--depth) + 8px) 16px #0b120973;
   transition: transform .09s ease-out, box-shadow .09s ease-out, background-color .2s;
 }
 @media (hover: hover) { :is(.btn, .like, .answer):hover:not(:disabled) { background: linear-gradient(#ffffff5c, #ffffff1f 45%, #00000008), var(--face); } }
 :is(.btn, .like, .answer):active:not(:disabled), .answer.mine, .like.on {
   transform: translateY(calc(var(--depth) - 1px));
-  box-shadow: inset 0 2px 5px #0b120959, 0 1px 0 var(--side), 0 2px 2px #0b120973;
+  --drop: 1px;
+  box-shadow: inset 0 2px 5px #0b120959, 0 1px 0 var(--side), var(--ring), 0 2px 2px #0b120973;
 }
 .btn { min-height: 54px; padding: 12px 26px; margin-bottom: 6px; border-radius: 12px; color: var(--ink); font-weight: 700; }
 .btn:disabled { opacity: .6; }
@@ -152,7 +159,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .top [data-install] { position: fixed; z-index: 2; right: 20px; bottom: 20px; width: 50px; height: 50px; margin: 0; padding: 0; border-radius: 50%; }
 .top [data-install]::before { content: ''; position: absolute; inset: 13px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23efe7c6' stroke-width='2.600' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M6.500 10l5.500 5.500L17.500 10M4 20.500h16'/%3E%3C/svg%3E") center / contain no-repeat; }
 .top [data-install] span { position: absolute; right: calc(100% + 12px); top: 50%; padding: 7px 13px; border-radius: 9px; background: var(--night); color: var(--cream); white-space: nowrap; box-shadow: var(--lift); opacity: 0; transform: translate(6px, -50%); transition: opacity .15s, transform .15s; pointer-events: none; }
-.top [data-install]:is(:hover, :focus-visible) span { opacity: 1; transform: translate(0, -50%); }
+:is(.top [data-install]:hover, .tabbing .top [data-install]:focus-visible) span { opacity: 1; transform: translate(0, -50%); }
 
 /* Откуда музыка: у каждого сервиса своя панель с цветной кромкой */
 .musicbox { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -284,7 +291,7 @@ dialog .btn { flex: 1 1 130px; }
 .mode span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tophead, .topline, .topacts { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; }
 .topline { justify-content: flex-start; flex-wrap: wrap; }
-.toplist { flex: 1; min-height: 0; padding-bottom: 18px; overflow-y: auto; scrollbar-width: thin; mask: linear-gradient(#000 calc(100% - 26px), #0000); }
+.toplist { flex: 1; min-height: 0; margin: -7px -7px 0; padding: 7px 7px 18px; overflow-y: auto; scrollbar-width: thin; mask: linear-gradient(#000 calc(100% - 26px), #0000); }
 .top10 .people { grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .top10 li { padding: 2px 8px; border-radius: 8px; }
 .top10 .mine { background: #a5cb5a80; }
@@ -341,7 +348,6 @@ dialog .btn { flex: 1 1 130px; }
 .panel, .boardbox { background: url(img/grain.webp), linear-gradient(160deg, #ece3bb, #dbcf9c); color: var(--ink); border-radius: 14px; box-shadow: inset 0 1px 0 #ffffffa6, var(--lift); }
 .panel { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .panel .muted { color: var(--ink-soft); font-size: .95rem; }
-.panel :focus-visible, .boardbox :focus-visible { outline-color: var(--wine); }
 
 /* Режимы: стопка кассетных корешков, выбранный выдвинут */
 .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 18px; margin-right: 14px; }
@@ -550,8 +556,8 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 .faces2 { position: relative; flex: none; }
 .faces2 .ava + .ava { position: absolute; right: -6px; bottom: -4px; width: 18px; height: 18px; font-size: .6rem; box-shadow: 0 0 0 1.5px var(--ink); }
 .tile.can { cursor: pointer; }
-.tile:focus-visible { outline: none; }
-.tile:focus-visible .glow { stroke: var(--ochre); stroke-width: 7; }
+.tabbing .tile:focus-visible { outline: none; }
+.tabbing .tile:focus-visible .glow { stroke: var(--ochre); stroke-width: 7; }
 .over { pointer-events: none; }
 .tile { -webkit-tap-highlight-color: transparent; outline: none; }
 .glow { fill: #fff6cf; fill-opacity: .12; stroke: #fff6cf; stroke-width: 3.5; stroke-linejoin: round; animation: glow 1s ease-in-out infinite alternate; }
