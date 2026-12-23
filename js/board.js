@@ -106,11 +106,12 @@ export function shareOut(b, order, sums) {
   const base = Math.floor(left / (order.length * (SHARES - b.turn + 1)));
   const [best, worst] = [sum(order[0]), sum(order.at(-1))];
   const alone = (n) => order.filter((id) => sum(id) === n).length === 1;
+  const even = order.length === 2 && b.turn === SHARES; // вдвоём клеток мало: первому достаётся только лишняя, иначе он забрал бы почти всё
   b.quota = {};
   const sizes = b.ids.map((id) => teamSize(b, id));
   const pair = b.teams && new Set(Object.values(b.teams)).size === 2;
   order.forEach((id) => {
-    const place = sum(id) === best && alone(best) ? 1 : sum(id) === worst && alone(worst) ? -1 : 0;
+    const place = even ? 0 : sum(id) === best && alone(best) ? 1 : sum(id) === worst && alone(worst) ? -1 : 0;
     // Двое против троих: у меньшей из двух команд меньше нападений, поэтому земли у каждого чуть больше.
     const extra = pair && teamSize(b, id) < Math.max(...sizes) ? 1 : 0;
     b.quota[id] = Math.min(left, Math.max(1, base + place + extra));
