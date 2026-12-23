@@ -1,7 +1,7 @@
 import { Campaign } from './campaign.js';
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'voice', 'whose', 'conquest'];
+export const MODES = ['liked', 'similar', 'backwards', 'notes', 'artists', 'cover', 'popular', 'voice', 'whose', 'conquest'];
 export const TYPED_MODES = ['liked', 'similar', 'artists', 'notes', 'backwards']; // где можно вписать название вместо выбора из четырёх
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
@@ -61,7 +61,8 @@ export function sanitizeLikes(raw) {
       const key = trackKey(t);
       // saved: трек из альбома, плейлиста или истории. Если он есть и в лайках, это лайк.
       const saved = item.saved === true && (!seen.has(key) || seen.get(key).saved === true);
-      seen.set(key, { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id, ...(saved && { saved }) });
+      const fan = item.fan === true && (!seen.has(key) || seen.get(key).fan === true); // популярный трек любимого артиста гостя
+      seen.set(key, { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id, ...(saved && { saved }), ...(fan && { fan }) });
     }
   }
   return seen;
@@ -119,10 +120,10 @@ export class Room {
 
   /** Всё, что нужно для продолжения после перезагрузки. Лайки игроки пришлют снова, пул сохраняется отдельно. */
   snapshot() {
-    const { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, waiting, campaign } = this;
+    const { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, waiting, campaign } = this;
     const players = [...this.players.values()].map(({ send, likes, ...p }) => ({ ...p, here: Boolean(send) || Boolean(waiting?.has(p.id)) }));
     const { prev = null, next } = this.round?.versus ?? {};
-    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, players, campaign: campaign?.data ?? null, heard: this.heard, last: phase === 'reveal' ? next ?? null : prev };
+    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, players, campaign: campaign?.data ?? null, heard: this.heard, last: phase === 'reveal' ? next ?? null : prev };
   }
 
   /** Прерванный раунд играется заново с другим треком, когда вернутся те, кто был в игре. Первым входит ведущий. */
@@ -241,7 +242,7 @@ export class Room {
     this.touched = Date.now();
     const host = id === this.hostId;
     switch (msg.type) {
-      case 'likes': // у гостя вместо лайков популярные треки его любимых артистов
+      case 'likes': // у гостя вместо лайков песни из его списка и популярные треки любимых артистов
         p.likes = sanitizeLikes(msg.tracks);
         p.saved = [...p.likes.values()].some((x) => x.saved);
         p.guest = msg.guest === true;
@@ -381,7 +382,7 @@ export class Room {
         if (same.some((t) => sameSong(t, track))) continue; // совместная песня двух выбранных
         byTitle.set(title, [...same, track]);
         const key = trackKey(track);
-        pool.set(key, { ...track, key, owners: [`artist:${artists[i].id}`], savers: new Set() });
+        pool.set(key, { ...track, key, owners: [`artist:${artists[i].id}`], savers: new Set(), fans: new Set() });
       }
     });
     this.begin(pool);
@@ -390,16 +391,19 @@ export class Room {
   gatherLikes() {
     const pool = new Map();
     for (const p of this.online()) {
-      for (const [key, { saved, ...track }] of p.likes) {
-        if (!pool.has(key)) pool.set(key, { ...track, key, owners: [], savers: new Set() });
+      for (const [key, { saved, fan, ...track }] of p.likes) {
+        if (!pool.has(key)) pool.set(key, { ...track, key, owners: [], savers: new Set(), fans: new Set() });
         pool.get(key).owners.push(p.id);
         if (saved) pool.get(key).savers.add(p.id);
+        if (fan) pool.get(key).fans.add(p.id);
       }
     }
     // Чужой лайк на любимого артиста гостя тоже его музыка, иначе в «Чей лайк» верный ответ засчитался бы как ошибка.
     for (const p of this.online()) {
       for (const t of p.artists.size ? pool.values() : []) {
-        if (p.artists.has(norm(t.artist)) && !t.owners.includes(p.id)) t.owners.push(p.id);
+        if (!p.artists.has(norm(t.artist)) || t.owners.includes(p.id)) continue;
+        t.owners.push(p.id);
+        t.fans.add(p.id);
       }
     }
     return pool;
@@ -437,7 +441,6 @@ export class Room {
     this.history = [];
     this.notice = null;
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
-    this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
     for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: series ? 1 : duel ? this.settings.hearts : 0, outAt: 0, lost: false, excused: 0 });
     this.campaign?.settle();
     this.catalog = this.isTyped() ? catalogOf(this.pool) : null;
@@ -520,9 +523,9 @@ export class Room {
   /** Откуда трек: names лайкнули его, savers слушают без лайка, fans назвали артиста любимым. */
   credit(track, owners = track.owners) {
     const list = (wanted) => owners.filter(wanted).map((o) => this.names.get(o)).filter(Boolean);
-    const guest = (o) => this.guests.has(o);
-    const saver = (o) => !guest(o) && track.savers.has(o);
-    return { names: list((o) => !guest(o) && !saver(o)), savers: list(saver), fans: list(guest) };
+    const fan = (o) => track.fans?.has(o); // в игре, сохранённой до обновления, этого нет
+    const saver = (o) => track.savers.has(o);
+    return { names: list((o) => !fan(o) && !saver(o)), savers: list(saver), fans: list(fan) };
   }
 
   pickRound(pick) {
@@ -927,6 +930,7 @@ export class Room {
         host: q.id === this.hostId,
         online: Boolean(q.send),
         likes: q.likes.size,
+        fan: [...q.likes.values()].filter((x) => x.fan).length, // сколько из них просто популярные треки любимых артистов
         guest: q.guest,
         saved: q.saved,
         artists: q.artists.size,

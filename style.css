@@ -187,6 +187,16 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 .chip { display: flex; align-items: center; gap: 9px; min-height: 48px; padding: 4px 14px 4px 5px; border-radius: 24px; background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: inset 0 1px 0 #ffffff8c, var(--lift); }
 @media (hover: hover) { .found button:hover { background: var(--night); } .chip:hover { background: var(--ochre); } }
 
+/* Артисты и список песен лежат в одной ячейке: при переключении ничего не прыгает */
+.guest .kinds button { flex: 1; min-width: 0; font: 700 1rem/1.05 'PT Sans', sans-serif; }
+.pages { display: grid; }
+.page { grid-area: 1 / 1; min-width: 0; display: grid; align-content: start; gap: 12px; }
+:is(.page, .status .btn).gone { visibility: hidden; }
+.guest textarea { display: block; width: 100%; padding: 10px 16px; border: 0; border-radius: 10px; resize: none; background: var(--paper); color: var(--ink); font: 500 max(1em, calc(16px / var(--fit)))/1.35 'PT Sans', sans-serif; box-shadow: inset 0 3px 7px #1a241480, inset 0 0 0 1px #1a241433, 0 1px 0 #ffffff33; }
+.status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-variant-numeric: tabular-nums; }
+.hint { min-height: 4.2em; font-size: .95rem; line-height: 1.4; }
+.sites { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* Режим «По памяти». Всё прижато к верху, чтобы строка не прыгала, когда растёт список */
 .stage:has(.typing) { align-items: start; align-content: start; }
 .typing { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
@@ -264,8 +274,6 @@ dialog .btn { flex: 1 1 130px; }
 .people .typedmark { flex: none; opacity: 1; font-size: .8rem; padding: 2px 8px; border-radius: 6px; background: var(--wine); color: var(--cream); font-weight: 700; }
 .people .who .typedmark { justify-self: start; width: fit-content; margin-top: 2px; }
 .people .now .who { font-weight: 700; }
-.launch p::before { content: none; }
-.launch .counted::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--leaf); box-shadow: 0 0 8px var(--leaf); }
 .topfoot { display: grid; gap: 8px; }
 .faces { display: flex; gap: 8px; }
 .faces button { display: grid; padding: 3px; border-radius: 50%; opacity: .55; }
@@ -292,6 +300,21 @@ dialog .btn { flex: 1 1 130px; }
 .lobby { display: grid; gap: 20px; grid-template-columns: minmax(0, 1.75fr) repeat(2, minmax(0, 1fr)); }
 .launch { grid-column: 1 / -1; justify-self: center; width: min(100%, 440px); text-align: center; }
 .launch .btn { width: 100%; }
+/* Соло: рядом с кнопкой окошко прибора с лампой, горит, когда партия идёт в рекорды */
+.launch:has(.gauge) { width: min(100%, 560px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.gauge { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px 14px; border-radius: 12px; background: linear-gradient(#ffffff0d, transparent 45%), var(--night); box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff26; text-align: left; line-height: 1.2; }
+.gauge i { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--ochre); background: radial-gradient(circle at 35% 30%, #6d7b58, #2a3520 70%); box-shadow: 0 1px 2px #000; }
+.gauge :is(b, small) { display: block; }
+.gauge b { font-size: 1rem; opacity: .75; }
+.gauge small { font-size: .85rem; opacity: .85; }
+.gauge.lit i { background: radial-gradient(circle at 35% 30%, #e6ffb0, var(--leaf) 65%); box-shadow: 0 0 12px 1px var(--leaf); }
+.gauge.lit b { opacity: 1; }
+@media (max-width: 760px) {
+  .launch:has(.gauge) { width: 100%; grid-template-columns: minmax(0, .72fr) minmax(0, 1fr); gap: 10px; }
+  .launch:has(.gauge) .btn { padding-inline: 8px; }
+  .gauge { gap: 9px; padding: 6px 10px; white-space: nowrap; }
+  .gauge small { font-size: .8rem; letter-spacing: -.01em; }
+}
 .panel, .boardbox { background: url(img/grain.webp), linear-gradient(160deg, #ece3bb, #dbcf9c); color: var(--ink); border-radius: 14px; box-shadow: inset 0 1px 0 #ffffffa6, var(--lift); }
 .panel { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .panel .muted { color: var(--ink-soft); font-size: .95rem; }
@@ -964,6 +987,8 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
   .lobby { grid-template-columns: minmax(0, 1fr) 150px; grid-template-rows: auto; }
   .launch { grid-column: 2; align-self: center; font-size: .9rem; }
   .launch .btn { padding-inline: 10px; }
+  .launch:has(.gauge) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .gauge { padding: 6px 10px; gap: 8px; }
   .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; }
   .mode { min-height: 42px; }
   .switches { grid-template-columns: 1fr 1fr; }

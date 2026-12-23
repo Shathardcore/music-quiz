@@ -4,7 +4,7 @@
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
 const BOARD = /^(typed|cover|popular|voice|(liked|similar|notes|artists|backwards)(-hard|-typed)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
 const isBoard = (board) => BOARD.test(board);
-const SONGS = ['liked', 'similar', 'artists', 'notes', 'backwards']; // угадывают трек по звуку
+const SONGS = ['liked', 'similar', 'backwards', 'notes', 'artists']; // угадывают трек по звуку
 /**
  * Доска партии. «-hard» осталось от прежнего рубильника: варианты одного артиста теперь всегда, и старые такие рекорды
  * сравнимы с новыми. Доски тех же режимов без «-hard» набраны с простыми вариантами и больше не показываются.

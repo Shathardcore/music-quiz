@@ -10,12 +10,13 @@ import { reverseClip } from './reverse.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { boardOf, createRecords, tableOf, TABLES, withBonus, withOldTyped } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
+import { checkSongs, parseSongs, readText } from './songlist.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'voice', 'whose', 'conquest'];
+const MODES = ['liked', 'similar', 'backwards', 'notes', 'artists', 'cover', 'popular', 'voice', 'whose', 'conquest'];
 const NO_DUEL = ['whose', 'conquest']; // владелец лайка там не угадывает, а у «Захвата» свои замки
 const NO_TYPED = ['cover', 'popular', 'voice', 'whose', 'conquest']; // там нет строки ввода: одна обложка бывает у многих песен
 const SOLO_MODES = MODES.filter((id) => !['whose', 'conquest'].includes(id));
@@ -366,7 +367,7 @@ let likes = hasSession() ? store.get('likes') : null; // null: не вошёл �
 let extra = likes ? store.get('extra') : null; // {heard, albums, playlists} из Spotify, null: вход был до их появления
 let tube = youtube.savedMusic(); // {likes, playlists} из YouTube Music, null: не вошёл через Google
 const member = () => Boolean(likes || tube);
-let visitor = member() ? null : store.get('guest'); // гость без входа: {artists: [{id, name, picture}], tracks}
+let visitor = member() ? null : store.get('guest'); // гость без входа: {artists: [{id, name, picture}], tracks, list: {total, wait, songs}}
 let photo = likes ? store.get('photo') : null; // фото профиля Spotify
 
 const myCat = () => store.get('cat');
@@ -393,7 +394,7 @@ const myTracks = () => {
 
 const introduce = () => send({
   type: 'likes',
-  tracks: member() ? myTracks() : visitor.tracks,
+  tracks: member() ? myTracks() : [...visitor.tracks.map((track) => ({ ...track, fan: true })), ...(visitor.list?.songs ?? [])],
   guest: !member(),
   artists: member() ? [] : visitor.artists.map((a) => a.name),
   avatar: myAvatar(),
@@ -412,6 +413,37 @@ async function refreshPhoto() {
     app.querySelector('[data-me]')?.replaceWith(meButton());
     app.querySelector('.cats')?.toggleAttribute('hidden', true);
   }
+}
+
+// Песни из списка гостя ищутся в фоне, игру можно начинать раньше. Во время раундов поиск уступает запросы самой игре.
+let hunt = null;
+let shared = 0; // сколько найденных песен уже отправлено в комнату
+let sharing;
+function follow(list) {
+  if (hunt?.list === list) return;
+  hunt?.stop();
+  hunt = null;
+  shared = list?.songs.length ?? 0;
+  if (!list?.wait.length) return;
+  const music = createMusic();
+  hunt = checkSongs(list, { find: music.findSong, pause: () => (link && state?.phase !== 'lobby' ? 1500 : 250), changed: () => {
+    for (const node of app.querySelectorAll('[data-songs]')) node.textContent = songsText(list);
+    if (visitor?.list !== list) return; // список ещё не выбран кнопкой «Готово»
+    if (list.songs.length % 10 === 0 || !list.wait.length) store.set('guest', visitor);
+    shareSongs();
+  } });
+}
+const songsText = (list) => t(list.wait.length ? 'songsFinding' : 'songsFound', { n: list.total, m: list.songs.length });
+/** В комнату новые песни уходят пачками и только между играми. */
+function shareSongs() {
+  const list = visitor?.list;
+  if (sharing || !link || state?.phase !== 'lobby' || !list || list.songs.length === shared) return;
+  sharing = setTimeout(() => {
+    sharing = null;
+    if (!link || state?.phase !== 'lobby' || visitor?.list !== list) return;
+    shared = list.songs.length;
+    introduce();
+  }, 3000);
 }
 
 /** Раньше у треков сохранялся только первый исполнитель. Такой список один раз собираем заново. */
@@ -477,6 +509,7 @@ function enter(connect, name, code = '', past = {}) {
         toastBox.textContent = '';
       }
       render();
+      shareSongs(); // найденное за время прошлой игры
       if (Date.now() - seated > 10_000) {
         seated = Date.now();
         saveSeat({ role: Object.keys(ROLES).find((role) => ROLES[role] === connect), id, code: next.code, name });
@@ -684,34 +717,115 @@ function artistPicker(before, changed) {
   return { input, found, chips, draw };
 }
 
-/** Гость называет от одного до пяти артистов, их популярные треки идут в общий пул. */
-function guestScreen(before = visitor?.artists ?? []) {
-  let chosen = before;
-  redraw = () => guestScreen(chosen);
+// Сайты, которые отдают список плейлиста текстом по ссылке. Проверено: бесплатно, вход, пароль и ключ от аккаунта не нужны.
+const LIST_SITES = [
+  { name: 'yandexMusic', url: () => `https://ymusicexport.com/${getLang() === 'en' ? 'en' : 'ru'}`, hint: 'copyHint' },
+  { name: 'zvuk', url: () => `https://ymusicexport.com/${getLang() === 'en' ? 'en' : 'ru'}`, hint: 'copyHint' },
+  { name: 'appleMusic', url: () => 'https://www.tunemymusic.com/transfer', hint: 'fileHint' },
+];
+const ENOUGH = 8; // с этим числом найденных песен уже можно играть, остальные найдутся по ходу
+
+const guestDraft = () => ({ artists: visitor?.artists ?? [], list: visitor?.list ?? null, tab: 'artists', text: '', hint: 'songsHint' });
+
+/** Гость называет до пяти артистов, вставляет список своих песен или делает и то и другое. */
+function guestScreen(draft = guestDraft()) {
+  redraw = () => guestScreen(draft);
   const label = el('span');
   const done = el('button.btn', { type: 'button', onclick: finish }, t('done'));
-  const { input, found, chips, draw } = artistPicker(before, (list) => {
-    chosen = list;
+  const ready = () => (done.disabled = !draft.artists.length && !draft.list);
+  const { input, found, chips, draw } = artistPicker(draft.artists, (list) => {
+    draft.artists = list;
     label.textContent = t('favourites', { n: list.length });
-    done.disabled = !list.length;
+    ready();
   });
+
+  const count = el('span', { 'data-songs': '', 'aria-live': 'polite' });
+  const clear = el('button.btn.quiet.small', { type: 'button', onclick: () => {
+    area.value = draft.text = '';
+    take(null);
+  } }, t('removeList'));
+  const hint = el('p.hint', t(draft.hint));
+  let timer;
+  const area = el('textarea', { rows: 4, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: t('songsExample'), oninput: () => {
+    clearTimeout(timer);
+    timer = setTimeout(read, 400);
+  } });
+  area.value = draft.text;
+  const file = el('input', { type: 'file', accept: '.txt,.csv,.tsv,text/plain,text/csv', hidden: true, onchange: async () => {
+    const [chosen] = file.files;
+    file.value = '';
+    if (!chosen) return;
+    area.value = readText(await chosen.slice(0, 2_000_000).arrayBuffer());
+    read();
+  } });
+  function read() {
+    draft.text = area.value;
+    const songs = parseSongs(draft.text);
+    if (songs.length) take({ total: songs.length, wait: songs, songs: [] });
+    else if (draft.text.trim()) {
+      take(null);
+      count.textContent = t('songsNone');
+    }
+  }
+  function take(list) {
+    draft.list = list;
+    follow(list);
+    show();
+  }
+  function show() {
+    count.textContent = draft.list ? songsText(draft.list) : '';
+    clear.classList.toggle('gone', !draft.list);
+    ready();
+  }
+
+  const pages = {
+    artists: el('div.page', el('label.field', label, input), found, chips),
+    songs: el('div.page', el('label.field', t('mySongs'), area), el('div.status', count, clear), hint,
+      el('div.sites', LIST_SITES.map(({ name, url, hint: text }) => el('a.btn.quiet.small', { href: url(), target: '_blank', rel: 'noopener', onclick: () => {
+        draft.hint = text;
+        hint.textContent = t(text);
+      } }, t(name))), el('button.btn.quiet.small', { type: 'button', onclick: () => file.click() }, t('fromFile')), file)),
+  };
+  const tabs = el('div.seg.kinds', { role: 'group' }, Object.keys(pages).map((id) => el('button', { type: 'button', 'data-kind': id, onclick: () => open(id) }, t(`${id}Tab`))));
+  function open(id) {
+    draft.tab = id;
+    for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.kind === id));
+    for (const [name, page] of Object.entries(pages)) page.classList.toggle('gone', name !== id);
+  }
+
   async function finish() {
-    const music = createMusic();
+    clearTimeout(timer);
+    if (area.value !== draft.text) read();
+    const { artists, list } = draft;
     done.disabled = true;
     done.textContent = t('collecting');
-    const lists = await Promise.all(chosen.map((a) => music.artistTracks(a).catch(() => null)));
-    if (lists.includes(null) || !lists.flat().length) {
+    const fail = (text) => {
+      if (!done.isConnected) return;
       done.textContent = t('done');
       done.disabled = false;
-      toast(t('tracksFailed'));
+      toast(t(text));
+    };
+    const music = createMusic();
+    const lists = await Promise.all(artists.map((a) => music.artistTracks(a).catch(() => null)));
+    if (lists.includes(null) || (artists.length && !lists.flat().length)) {
+      fail('tracksFailed');
       return;
     }
-    visitor = { artists: chosen, tracks: lists.flat() };
+    while (!artists.length && list.wait.length && list.songs.length < ENOUGH && done.isConnected) await new Promise((r) => setTimeout(r, 200));
+    if (!done.isConnected) return; // нажали «Назад»
+    if (!artists.length && !list.songs.length) {
+      fail('songsNotFound');
+      return;
+    }
+    visitor = { artists, tracks: lists.flat(), ...(list && { list }) };
     store.set('guest', visitor);
     home();
   }
   draw();
-  intro(el('div.form.guest', el('label.field', label, input), found, chips,
+  follow(draft.list);
+  show();
+  open(draft.tab);
+  intro(el('div.form.guest', tabs, el('div.pages', Object.values(pages)),
     el('div.row', done, el('button.btn.quiet', { type: 'button', onclick: () => home() }, t('back')))));
 }
 
@@ -844,6 +958,7 @@ function home() {
     return;
   }
   redraw = home;
+  follow(visitor?.list);
   const typed = app.querySelector('[autocomplete=nickname]')?.value; // смена языка и логотип не стирают имя
   if (typed) store.set('name', typed);
   const invited = invitedTo();
@@ -895,7 +1010,8 @@ function home() {
     seat && el('button.btn.back', { type: 'button', onclick: () => comeBack(seat) }, t(seat.role === 'solo' ? 'backToGame' : 'backToRoom', seat)),
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow], topButton())], [
     el('div.musicbox',
-      visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
+      visitor?.artists.length > 0 && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
+      visitor?.list && service('artists', t('mySongs'), el('span', { 'data-songs': '' }, songsText(visitor.list)), key(t('edit'), () => guestScreen({ ...guestDraft(), tab: 'songs' }))),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
         !extra && key(t('moreMusic'), startLogin), sourceSwitches('spotify'))
         : service('spotify', 'Spotify', null, key(t('connect'), startLogin)),
@@ -1078,7 +1194,7 @@ function lobby(fresh) {
               if (state.settings.mode === 'artists' && !state.settings.artists.length) artistsDialog();
               else send({ type: 'start' });
             } }, t('start')),
-            el('p', { 'data-wait': '' }))));
+            state.solo ? el('p.gauge', { 'data-gauge': '', 'aria-live': 'polite' }) : el('p', { 'data-wait': '' }))));
   }
   const $ = (s) => app.querySelector(s);
   $('[data-notice]').hidden = !state.notice;
@@ -1112,14 +1228,16 @@ function lobby(fresh) {
   if (noRounds) for (const b of app.querySelectorAll('[data-rounds] button')) b.disabled = true;
   $('[data-hearts]').hidden = !isDuel() || state.solo;
   $('[data-start]').hidden = !state.isHost;
-  $('[data-wait]').hidden = state.isHost;
-  $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
+  if (!state.solo) {
+    $('[data-wait]').hidden = state.isHost;
+    $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
+  }
   if (fresh) showPage(); // он подбирает размер, поэтому лишние настройки уже должны быть скрыты
   if (state.solo) {
     const table = tableNow();
-    $('[data-wait]').hidden = false;
-    $('[data-wait]').classList.toggle('counted', Boolean(table));
-    $('[data-wait]').textContent = t(table ? 'counted' : isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'notCounted');
+    const need = isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'needRounds';
+    $('[data-gauge]').classList.toggle('lit', Boolean(table));
+    $('[data-gauge]').replaceChildren(el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(table ? 'counted' : 'notCounted')), !table && el('small', t(need))));
     const mine = TABLES.filter(bestIn);
     $('[data-people]').replaceChildren(...mine.length
       ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', el('span', t(id)), bestIn(id).typed && typedMark()), el('b.points', String(bestIn(id).score))))
@@ -1128,10 +1246,13 @@ function lobby(fresh) {
   }
   const focused = document.activeElement?.dataset.team;
   $('[data-people]').replaceChildren(
-    ...byTeam(state.players).map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), p.guest ? t('nArtists', { n: p.artists }) : t('tracks', { n: p.likes }))), teamButton(p))),
+    ...byTeam(state.players).map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), guestMusic(p))), teamButton(p))),
     state.players.length < 8 ? el('li.empty', el('span.ava'), t('seats', { n: 8 - state.players.length })) : '');
   if (focused) $(`[data-team="${focused}"]`)?.focus();
 }
+
+/** Что принёс игрок: число треков, у гостя число артистов и песен из списка. */
+const guestMusic = (p) => [p.guest && p.artists && t('nArtists', { n: p.artists }), (!p.guest || p.likes > p.fan) && t('tracks', { n: p.guest ? p.likes - p.fan : p.likes })].filter(Boolean).join(', ');
 
 const byTeam = (players) => [...players].sort((a, b) => (a.team ?? 0) - (b.team ?? 0));
 

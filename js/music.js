@@ -197,6 +197,24 @@ export function createMusic() {
     return t?.preview ? { audio: t.preview, cover: t.album?.cover_big ?? null, isrc: t.isrc } : null;
   }
 
+  /** Песня из списка гостя. pairs: варианты [часть, часть], исполнитель может стоять с любой стороны. */
+  async function findSong(pairs) {
+    const lead = (s) => s.split(/\s*(?:,|;|&|\bfeat\b|\bft\b|\/)/i)[0].trim() || s;
+    const tries = pairs.map((pair) => pair.map(cleanTitle));
+    const queries = new Set([tries[0].join(' '), tries[0].map(lead).join(' ')]);
+    for (const q of queries) {
+      const { data = [] } = await deezer(`/search?limit=25&q=${encodeURIComponent(q)}`);
+      for (const [x, y] of tries) {
+        for (const [artist, title] of [[x, y], [y, x]]) {
+          const hits = data.filter((d) => sameArtist(d.artist.name, artist) && sameTitle(d.title, title));
+          const hit = hits.find((d) => d.preview) ?? hits[0];
+          if (hit) return { title: cleanTitle(hit.title), artist: hit.artist.name, artists: /[,;&]/.test(artist) && norm(artist) !== norm(hit.artist.name) ? artist.replace(/\s*[;&]\s*/g, ', ') : hit.artist.name };
+        }
+      }
+    }
+    return null;
+  }
+
   /** Поиск артистов для гостя. */
   async function findArtists(query) {
     const { data = [] } = await deezer(`/search/artist?limit=6&q=${encodeURIComponent(query)}`);
@@ -209,5 +227,5 @@ export function createMusic() {
     return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
-  return { voice, findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
+  return { voice, findSong, findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
 }

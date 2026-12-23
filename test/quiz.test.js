@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
+import { checkSongs, parseSongs, readText } from '../js/songlist.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { boardOf, boardsOf, createRecords, tableOf, unsent, withOldTyped } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
@@ -293,7 +294,7 @@ test('гость с любимыми артистами', async (t) => {
   const g = await client('gleb', '', answerWith(0));
   a.send({ type: 'likes', tracks: [...tracks('anna', 1), { title: 'Rare', artist: 'Queen' }] });
   b.send({ type: 'likes', tracks: tracks('boris', 1) });
-  g.send({ type: 'likes', guest: true, artists: ['queen'], avatar: 3, tracks: [{ title: 'Hit', artist: 'Queen' }] });
+  g.send({ type: 'likes', guest: true, artists: ['queen'], avatar: 3, tracks: [{ title: 'Hit', artist: 'Queen', fan: true }] });
   a.send({ type: 'settings', mode: 'whose', rounds: 5 });
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
@@ -935,4 +936,49 @@ test('«Захват» командами: раздача поровну, сме
   a.send({ type: 'settings', teams: 3 });
   a.send({ type: 'start' });
   assert.equal((await a.until((m) => m.notice)).notice.n, 5);
+});
+
+test('список песен текстом: разные виды строк', async () => {
+  const first = (text) => parseSongs(text).map((pairs) => pairs[0]);
+  assert.deepEqual(first('1. Radiohead - Airbag\n2. Кино — Группа крови 4:45\n\n3) Jay-Z – 99 Problems\n4. Би-2- Варвара\n1. Radiohead - Airbag'),
+    [['Radiohead', 'Airbag'], ['Кино', 'Группа крови'], ['Jay-Z', '99 Problems'], ['Би-2', 'Варвара']]);
+  assert.deepEqual(first('01 Сплин - Выхода нет\n02 50 Cent - In Da Club\n03 Земфира - Искала'), [['Сплин', 'Выхода нет'], ['50 Cent', 'In Da Club'], ['Земфира', 'Искала']]);
+  assert.deepEqual(first('50 Cent - In Da Club\nКино - Кукушка'), [['50 Cent', 'In Da Club'], ['Кино', 'Кукушка']]);
+  assert.deepEqual(first('\uFEFF"Track URI","Track Name","Artist Name(s)"\r\n"x","Hello, Goodbye","The Beatles"\r\n"y","Say ""Hi""","B"'), [['The Beatles', 'Hello, Goodbye'], ['B', 'Say "Hi"']]);
+  assert.deepEqual(first('Название;Исполнитель\nКукушка;Кино'), [['Кино', 'Кукушка']]);
+  assert.deepEqual(first('Yellow\t4:26\tColdplay\tParachutes\nNumb\t3:07\tLinkin Park\tMeteora'), [['Yellow', 'Coldplay'], ['Numb', 'Linkin Park']]);
+  assert.deepEqual(first('Yellow\nColdplay\n4:26\nNumb\nLinkin Park\n3:07'), [['Yellow', 'Coldplay'], ['Numb', 'Linkin Park']]);
+  assert.deepEqual(first('Yellow\nColdplay\nNumb\nLinkin Park'), [['Yellow', 'Coldplay'], ['Numb', 'Linkin Park']]);
+  assert.ok(parseSongs('Песня - Remastered 2011 - Queen')[0].some(([x, y]) => x === 'Песня - Remastered 2011' && y === 'Queen'));
+  assert.deepEqual([parseSongs(''), parseSongs('привет'), parseSongs(null)], [[], [], []]);
+  assert.equal(readText(new Uint8Array([0xff, 0xfe, 0x1a, 0x04]).buffer).replace('\uFEFF', ''), 'К');
+  assert.equal(readText(new Uint8Array([0xca, 0xe8, 0xed, 0xee]).buffer), 'Кино');
+});
+
+test('проверка списка: пропускает ненайденное, повторяет после сбоя, можно продолжить', async () => {
+  const list = { total: 3, wait: parseSongs('A - B\nC - D\nE - F'), songs: [] };
+  let calls = 0;
+  const find = async ([[artist, title]]) => {
+    if (++calls === 2) throw new Error('Quota limit exceeded');
+    return artist === 'C' ? null : { title, artist };
+  };
+  await checkSongs(list, { find, changed() {}, pause: () => 0, retry: 1 }).done;
+  assert.deepEqual([list.wait.length, list.songs.map((s) => s.artist), calls], [0, ['A', 'E'], 4]);
+});
+
+test('песни из списка гостя считаются его лайками, а треки любимых артистов нет', async (t) => {
+  const { client } = await setup(t);
+  const a = await client('anna', '', answerWith(0));
+  const b = await client('boris', '', answerWith(0));
+  const g = await client('gleb', '', answerWith(0));
+  a.send({ type: 'likes', tracks: tracks('anna', 1) });
+  b.send({ type: 'likes', tracks: tracks('boris', 1) });
+  g.send({ type: 'likes', guest: true, artists: ['queen'], tracks: [{ title: 'Hit', artist: 'Queen', fan: true }, { title: 'Own', artist: 'Muse' }, { title: 'Both', artist: 'Queen', fan: true }, { title: 'Both', artist: 'Queen' }] });
+  a.send({ type: 'settings', mode: 'whose', rounds: 5 });
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  const gleb = end.players.find((p) => p.name === 'gleb');
+  assert.deepEqual([gleb.likes, gleb.fan], [3, 1]);
+  const origin = (title) => a.all.find((m) => m.phase === 'reveal' && m.round.answer.title === title).round.origin;
+  assert.deepEqual([origin('Hit').fans, origin('Own').names, origin('Both').names], [['gleb'], ['gleb'], ['gleb']]);
 });
