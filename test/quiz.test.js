@@ -785,3 +785,72 @@ test('звук разворачивается и записывается в WAV
   assert.equal(wav.getUint32(24, true), 8000);
   assert.deepEqual([wav.getInt16(44, true), wav.getInt16(48, true)], [16383, 0]);
 });
+
+test('«Захват»: партия целиком, за ход звучит по треку каждого', async (t) => {
+  const { client } = await setup(t, fakeMusic, { fieldTimes: { headStart: 0, aim: 60, cell: 5, share: 20, fight: 5, eachFight: 0 } });
+  const act = (choice) => (m, c) => {
+    if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
+    if (['aim', 'share'].includes(m.phase) && m.field.picking.length && !m.field.raids.some((r) => r.by === m.me)) c.send({ type: 'tap', key: m.field.picking[0] });
+  };
+  const a = await client('anna', '', act(0));
+  const b = await client('boris', a.last.code, act(1));
+  const c = await client('clara', a.last.code, act(2));
+  a.send({ type: 'likes', tracks: tracks('A', 200) });
+  b.send({ type: 'likes', tracks: tracks('B', 40) });
+  c.send({ type: 'likes', tracks: tracks('C', 40) });
+  a.send({ type: 'settings', mode: 'conquest' });
+  await a.until((m) => m.settings.mode === 'conquest' && m.settings.seconds === 10 && m.players.every((p) => p.likes));
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+
+  const reveals = [...new Map(a.all.filter((m) => m.phase === 'reveal').map((m) => [m.n, m])).values()];
+  assert.equal(reveals.length % 3, 0);
+  for (let i = 0; i < reveals.length; i += 3) {
+    assert.deepEqual(reveals.slice(i, i + 3).map((m) => m.round.origin.names[0]).sort(), ['anna', 'boris', 'clara']);
+  }
+  assert.ok(end.field.cells.every((cell) => cell.owner));
+  assert.deepEqual(end.players.map((p) => p.place).sort(), [1, 2, 3]);
+  assert.ok(a.all.some((m) => m.phase === 'fight' && m.field.fights.length));
+  assert.ok(end.players.some((p) => p.score > 0));
+  a.send({ type: 'lobby' });
+  assert.equal((await a.until((m) => m.phase === 'lobby')).field, null);
+  a.send({ type: 'settings', mode: 'liked' });
+  await a.until((m) => m.settings.seconds === 20);
+});
+
+test('«Захват» продолжается после перезагрузки ведущего', async (t) => {
+  const snaps = {};
+  let pool;
+  const save = (part, value) => {
+    if (part === 'pool') pool = structuredClone(value);
+    else snaps[value.phase] = structuredClone(value);
+  };
+  const times = { headStart: 0, aim: 60, cell: 5, share: 30, fight: 5, eachFight: 0 };
+  const { client } = await setup(t, fakeMusic, { save, fieldTimes: times });
+  const a = await client('anna', '', answerWith(0));
+  const b = await client('boris', '', answerWith(1));
+  a.send({ type: 'likes', tracks: tracks('A', 40) });
+  b.send({ type: 'likes', tracks: tracks('B', 40) });
+  a.send({ type: 'settings', mode: 'conquest' });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'final');
+  for (const phase of ['share', 'reveal', 'aim', 'fight']) {
+    const room = new Room('TESTS', fakeMusic, { loadMs: 30, revealMs: 10, backMs: 20, graceMs: 0, fieldTimes: times });
+    t.after(() => room.close());
+    let host;
+    const done = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${phase}: ${host.phase} ${host.n}`)), 3500);
+      room.restore(snaps[phase], pool, { id: 'anna', name: 'anna', send: (m) => {
+        host = m;
+        if (m.phase === 'play' && m.round.mine === null) setImmediate(() => room.handle('anna', { type: 'answer', n: m.n, choice: 0 }));
+        if (m.phase === 'final') {
+          clearTimeout(timer);
+          resolve(m);
+        }
+      } });
+    });
+    assert.deepEqual(host.field.cells.length, 19);
+    const end = await done;
+    assert.ok(end.field.cells.every((c) => c.owner));
+  }
+});
