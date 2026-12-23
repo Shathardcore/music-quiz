@@ -1039,7 +1039,7 @@ function powerSwitch(name, label = name) {
 /** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
 function aboutMode(id) {
   const picked = id === 'artists' && state.settings.artists.map((a) => a.name).join(', ');
-  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${{ backwards: state.settings.twist, popular: state.settings.higher ? 'higher' : `popular${state.settings.among}` }[id] ?? id}About`);
+  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${{ backwards: state.settings.twist, popular: isHigher(id) ? 'higher' : id }[id] ?? id}About`, { n: state.settings.among });
 }
 
 function lobby(fresh) {
@@ -1118,7 +1118,7 @@ function lobby(fresh) {
   if (state.solo) {
     $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
       const best = record(mode);
-      return el(best ? 'li' : 'li.empty', el('span.who', t(isHigher(mode) ? 'higher' : mode)), el(best ? 'b.points' : 'span', best ? String(best) : t('notYet')));
+      return el(best ? 'li' : 'li.empty', el('span.who', t(isHigher(mode) ? 'higher' : mode)), el(best ? 'b.points' : 'span', best ? String(best) : '–'));
     }));
     return;
   }
@@ -1364,7 +1364,7 @@ function scoreCard() {
     el('dl',
       el('div', el('dt', t('multiplier')), el('dd', el('span.times', { 'data-x': me.next }, times(me.next)))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
-      el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
+      el('div', el('dt', t('record')), el('dd', !best ? t('none') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.small', { type: 'button', onclick: () => {
       if (state.duel) { // бесконечную игру можно закончить самому, счёт не пропадает
@@ -1480,7 +1480,7 @@ function chips() {
     const node = el('div.seat', el('span.faces2', avatar(p), lord && avatar(lord)),
       state.phase !== 'fight' && (p.id === rival ? swords('foe') : raiders.includes(p.id) && swords('raider')),
       el('span.who', el('span.nick', { title: p.name }, p.name), el('small', lord ? t('helps', { name: lord.name }) : p.online ? t(share ? 'placeSum' : 'nSum', { n: sums[p.id], place: turn(p) + 1 }) : t('offline'))),
-      share ? shareMark(share) : el('b.points', { title: t('land') }, String(p.score)));
+      share ? shareMark(share) : el('b.points', { title: t('points') }, String(p.score)));
     node.classList.toggle('turn', Boolean(share) && p.id === state.field.share.picker);
     node.dataset.sum = sums[p.id];
     node.classList.toggle('me', p.id === state.me);
@@ -1697,7 +1697,7 @@ function whyGuess() {
   if (state.field.sharing) return t('sumForLand');
   if (state.field.extra) return t('tieWith', { names: [...new Set(tied().filter((f) => [f.by, f.owner].includes(state.me)).map((f) => nameOf(f.by === state.me ? f.owner : f.by)))].join(', ') });
   const { rival, raiders } = clash();
-  return [rival && t('yourTarget', { name: nameOf(rival) }), raiders.length && t('underAttack', { names: raiders.map(nameOf).join(', ') })].filter(Boolean).join('. ');
+  return [rival && t('yourTarget', { name: nameOf(rival) }), raiders.length && t('underAttack', { n: raiders.length, names: raiders.map(nameOf).join(', ') })].filter(Boolean).join('. ');
 }
 
 function verdict() {
@@ -1724,13 +1724,13 @@ function duelText() {
   if (!state.duel || state.solo) return '';
   if (state.spared) return t('spared');
   const gone = state.players.filter((p) => p.lost && !p.hearts).map((p) => p.name);
-  return gone.length ? t('knockedOut', { names: gone.join(', ') }) : '';
+  return gone.length ? t('knockedOut', { n: gone.length, names: gone.join(', ') }) : '';
 }
 
 function originText({ kind, names, savers, fans, artist }) {
   if (state.solo) return kind === 'similar' ? t('similarTo', { artist }) : '';
   if (kind === 'similar') return t('similarFrom', { artist, names: [...names, ...savers, ...fans].join(', ') });
-  return [names.length && t('inLikes', { names: names.join(', ') }), savers.length && t('heardBy', { n: savers.length, names: savers.join(', ') }), fans.length && t('fanOf', { names: fans.join(', ') })].filter(Boolean).join('. ');
+  return [names.length && t('inLikes', { names: names.join(', ') }), savers.length && t('heardBy', { n: savers.length, names: savers.join(', ') }), fans.length && t('fanOf', { n: fans.length, names: fans.join(', ') })].filter(Boolean).join('. ');
 }
 
 function question(r) {
