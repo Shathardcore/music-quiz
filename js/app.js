@@ -993,7 +993,7 @@ const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.i
 const duelName = () => (state.solo ? 'endless' : 'duel'); // в игре одному те же сердечки, но раунды без конца
 const isHigher = (mode = state.settings.mode) => mode === 'popular' && state.settings.higher;
 const isSeries = (mode) => Boolean(state.solo) && isHigher(mode); // до первой ошибки
-const isDuel = (mode = state.settings.mode) => isSeries(mode) || (state.settings.duel && !NO_DUEL.includes(mode));
+const isDuel = (mode = state.settings.mode) => isSeries(mode) || Boolean(state.settings.duel && !NO_DUEL.includes(mode));
 const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
 
 /** Рубильник hard или duel: рычаг опущен на контакт, значит включено. */
@@ -1069,7 +1069,10 @@ function lobby(fresh) {
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
-  $('[data-rounds]').hidden = isDuel(); // дуэль идёт, пока не останется один
+  // Дуэль идёт, пока не останется один. Без конца раунды просто гаснут: строка остаётся, чтобы высота не менялась.
+  $('[data-rounds]').hidden = isDuel() && !state.solo;
+  $('[data-rounds]').classList.toggle('off', isDuel());
+  if (isDuel()) for (const b of app.querySelectorAll('[data-rounds] button')) b.disabled = true;
   $('[data-hearts]').hidden = !isDuel() || state.solo;
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
