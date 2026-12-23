@@ -2207,7 +2207,7 @@ function round(fresh) {
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
         state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.kind === 'voice' ? 'div.answers.photos' : r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
-        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), el('kbd', { 'aria-hidden': 'true' }, t('space'))),
+        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), el('kbd', { 'aria-hidden': 'true' })),
       ]);
     if (playing) {
       const end = performance.now() + r.leftMs;
@@ -2347,7 +2347,7 @@ addEventListener('keydown', (e) => {
     if (tabbed && e.target.closest?.('button, a') && !e.target.matches('[aria-keyshortcuts]')) return;
     e.preventDefault();
     taken = true;
-    if (e.repeat || performance.now() - shownAt < 500) return; // нажали ещё для ответа
+    if (e.repeat || e.timeStamp < shownAt) return; // этим же нажатием выбрали ответ
     tick();
     nextRound();
     return;

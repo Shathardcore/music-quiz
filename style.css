@@ -74,7 +74,8 @@ button:disabled { cursor: default; }
 .btn:disabled { opacity: .6; }
 /* Клавиша на кнопке «Дальше», только там, где есть мышь */
 .btn:has(kbd) { position: relative; }
-.btn kbd { display: none; position: absolute; right: 16px; top: 50%; translate: 0 -50%; padding: 5px 10px; border-radius: 6px; background: #1a241426; font: 700 .82rem/1 'PT Sans', sans-serif; }
+/* Значок пробела: скобка, лежащая на спине */
+.btn kbd { display: none; position: absolute; right: 14px; bottom: 11px; width: 22px; height: 8px; border: solid; border-width: 0 2px 2px; border-radius: 0 0 2px 2px; opacity: .75; }
 @media (hover: hover) and (pointer: fine) { .btn kbd { display: block; } }
 .btn.small { --depth: 4px; min-height: 40px; padding: 6px 14px; margin-bottom: 4px; border-radius: 9px; font-size: .95rem; }
 .btn.light { --face: var(--paper); --side: #8b8152; }
