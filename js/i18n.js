@@ -66,7 +66,6 @@ const TEXT = {
   entering: ['Захожу в комнату', 'Заходжу в кімнату', 'Joining the room'],
   creating: ['Создаю комнату', 'Створюю кімнату', 'Creating a room'],
   needName: ['Напиши имя', 'Напиши імʼя', 'Enter your name'],
-  needMusic: ['Сначала выбери музыку', 'Спочатку обери музику', 'Choose your music first'],
   needCode: ['В коде 5 знаков', 'У коді 5 знаків', 'The code has 5 characters'],
   reconnecting: ['Связь пропала, подключаюсь снова', 'Звʼязок зник, підключаюся знову', 'Connection lost, reconnecting'],
   backToRoom: ['Вернуться в комнату {code}', 'Повернутися в кімнату {code}', 'Back to room {code}'],

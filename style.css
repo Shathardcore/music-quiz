@@ -125,7 +125,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 @media (min-width: 761px) and (min-height: 501px) and (orientation: landscape) { .home:has(.shelf) .pile > * { --disc: min(122cqh, 52cqw, 360px); } }
 .still .disc { position: absolute; width: 74%; right: 0; top: 0; }
 .still .arm { display: none; }
-.still :is(.disc, .cassette) { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.still .disc { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .cassette { position: absolute; width: 62%; left: 0; bottom: 1%; transform: rotate(-11deg); filter: drop-shadow(0 2px 2px #0b1209b3) drop-shadow(14px 26px 22px #0b1209a6); }
 .cassette > svg { display: block; width: 100%; }
 .cassette .hand { font: 500 24px Caveat, cursive; fill: #26351f; }

@@ -460,7 +460,7 @@ async function comeBack(old) {
 }
 
 /** connect: host, guest или solo из net.js. */
-function enter(connect, name, code = '', past = {}, mode = null) {
+function enter(connect, name, code = '', past = {}) {
   if (name) store.set('name', name);
   unlockAudio();
   redraw = () => intro([el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back'))]);
@@ -487,7 +487,7 @@ function enter(connect, name, code = '', past = {}, mode = null) {
         keepAwake();
         queueMicrotask(() => {
           introduce();
-          if (connect !== guest && !again) send({ type: 'settings', artists: savedArtists(), mode });
+          if (connect !== guest && !again) send({ type: 'settings', artists: savedArtists() });
         });
       }
     },
@@ -570,8 +570,9 @@ function langSwitch() {
     } }, name)));
 }
 
-/** Пасхалка на главной: пять быстрых нажатий по предмету. */
-function secret(node, open) {
+/** Пасхалка: пять быстрых нажатий по пластинке на главной открывают соседнюю игру. */
+function secretDisc() {
+  const node = disc(drawing('span.big', letterG()));
   let taps = 0;
   let timer;
   node.addEventListener('click', () => {
@@ -581,16 +582,11 @@ function secret(node, open) {
     taps++;
     tick({ pitch: 1500 + taps * 400, body: 120 + taps * 40 });
     buzz(8);
-    node.animate([{}, { scale: String(1 - taps * 0.012), rotate: `${taps * 3}deg` }, {}], 220);
-    if (taps === 5) open();
+    node.animate([{ transform: 'none' }, { transform: `scale(${1 - taps * 0.012}) rotate(${taps * 3}deg)` }, { transform: 'none' }], 220);
+    if (taps === 5) location.href = 'https://shathardcore.github.io/gamezus/';
   });
   return node;
 }
-const secretDisc = () => secret(disc(drawing('span.big', letterG())), () => (location.href = 'https://shathardcore.github.io/gamezus/'));
-const secretCassette = () => secret(cassette(), () => {
-  if (!member() && !visitor) toast(t('needMusic'));
-  else enter(host, app.querySelector('[autocomplete=nickname]')?.value.trim() || store.get('name'), '', {}, 'conquest');
-});
 
 /** music: панели сервисов. На большом экране они справа под пластинкой, на телефоне на своей вкладке. */
 function intro(content, music) {
@@ -601,7 +597,7 @@ function intro(content, music) {
       music && pager('home', { game: t('game'), music: t('music') }),
       el('div.body', { 'data-page': 'game' }, content)),
     el('div.side',
-      el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), secretCassette())),
+      el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), cassette())),
       music && el('div.shelf', { 'data-page': 'music' }, music))));
   showPage();
   fit('home');
