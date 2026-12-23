@@ -1,6 +1,6 @@
-import { aim, ampsOf, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
+import { aim, ampsOf, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, slice, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
 
-const TIMES = { aim: 12_000, turn: 3000, cell: 1700, away: 700, pause: 700, fight: 3500, gains: 1600, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
+const TIMES = { aim: 12_000, turn: 3000, cell: 1700, away: 700, pause: 700, fight: 3500, cut: 2000, gains: 1600, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
 const MAX_EXTRA = 10; // столько дополнительных треков за ход, потом клетка остаётся у хозяина
 const RANDOM = (list) => list[Math.floor(Math.random() * list.length)];
 
@@ -94,7 +94,7 @@ export class Campaign {
     fight(board, data.duels);
     this.settle();
     data.stage = 'fight';
-    this.show('fight', times.fight + this.fightStep() * board.fights.length + (board.gains.length ? times.gains : 0), () => room.nextRound(room.gameId));
+    this.show('fight', times.fight + this.fightStep() * board.fights.length + (board.cuts.length ? times.cut : 0) + (board.gains.length ? times.gains : 0), () => room.nextRound(room.gameId));
   }
 
   /** Чей бой ещё не решён. */
@@ -229,6 +229,15 @@ export class Campaign {
 
   // ---------- война ----------
 
+  /** Что отрежет каждый возможный захват игрока: {клетка: [клетки]}. Пока выбирают цели, поле не меняется, поэтому считается раз за ход. */
+  slices(id) {
+    const { board } = this;
+    if (this.sliced?.turn !== board.turn) this.sliced = { turn: board.turn, of: {} };
+    const known = (this.sliced.of[id] ??= {});
+    for (const key of targets(board, id)) known[key] ??= slice(board, id, key);
+    return Object.fromEntries(Object.entries(known).filter(([, keys]) => keys.length));
+  }
+
   /** Кто в игре, но не выбрал цель, нападает наугад на обычную клетку. */
   closeAim() {
     const { board, data, room } = this;
@@ -303,6 +312,8 @@ export class Campaign {
       raids: phase === 'fight' ? [] : Object.entries(board.aims).map(raid),
       duels: this.isExtra ? data.duels.map((f) => ({ ...f, by: shown(f.by), owner: shown(f.owner) })) : [],
       fights: phase === 'fight' ? board.fights.map((f) => ({ ...f, by: shown(f.by), owner: shown(f.owner) })) : [],
+      slices: phase === 'aim' && this.plays(p.id) ? this.slices(p.id) : {},
+      cuts: phase === 'fight' ? board.cuts.map((c) => ({ ...c, by: shown(c.by), owner: shown(c.owner) })) : [],
       gains: phase === 'fight' ? board.gains.map((g) => ({ ...g, id: shown(g.id) })) : [],
       goal: board.goals[p.id] ?? null, // тайное: каждый видит только своё
       picking: picking || [],

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aim, allies, ampsOf, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, targets, teamRanking, turnsFor } from '../js/board.js';
+import { aim, allies, ampsOf, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, slice, targets, teamRanking, turnsFor } from '../js/board.js';
 
 const ids = (n) => ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].slice(0, n);
 const castleOf = (b, id) => Object.keys(b.cells).find((k) => b.cells[k].castle && b.cells[k].owner === id);
@@ -54,7 +54,7 @@ test('нападать можно только на соседей, вдвоём
 });
 
 test('бой решает число верных ответов', () => {
-  for (const [mine, theirs, won, bonus] of [[3, 2, true, 0], [2, 2, false, 1], [0, 0, false, 0]]) {
+  for (const [mine, theirs, won] of [[3, 2, true], [2, 2, false], [0, 0, false]]) {
     const b = divided(2);
     for (const cell of Object.values(b.cells)) delete cell.point;
     const key = targets(b, 'a').find((k) => !b.cells[k].castle);
@@ -62,8 +62,8 @@ test('бой решает число верных ответов', () => {
     aim(b, 'a', key);
     war(b, { a: mine, b: theirs });
     assert.equal(b.cells[key].owner, won ? 'a' : 'b');
-    assert.equal(landScore(b, 'a') - before, won ? 4 : 0);
-    assert.equal(b.bonus.b, bonus);
+    assert.equal(landScore(b, 'a') - before, won ? 2 : 0);
+    assert.equal(b.bonus.b, 0);
   }
 });
 
@@ -182,4 +182,31 @@ test('особые клетки: пластинка даёт очки кажды
   assert.equal(b.bonus.b, before + 2);
   assert.deepEqual(b.gains.map((g) => g.kind), ['goal', 'shop', 'record']);
   assert.equal(b.bonus.a, 8, 'задание выполнено');
+});
+
+test('отрезанные от замка земли переходят тому, кто их отрезал', () => {
+  const b = createBoard(ids(2));
+  const own = (id, ...keys) => keys.forEach((k) => { b.cells[k].owner = id; });
+  const [top, bottom] = [castleOf(b, 'a'), castleOf(b, 'b')];
+  const rows = Object.keys(b.cells).filter((k) => ![top, bottom].includes(k));
+  own('b', ...rows);
+  own('a', ...rows.filter((k) => k.split(',')[1] === '1'));
+  // Теперь нижний ряд у a, и всё выше него отрезано от замка b ещё до боёв: так земли не переходят.
+  b.aims = { a: rows.find((k) => k.split(',')[1] === '0') };
+  war(b, { a: 2, b: 0 });
+  assert.equal(b.cuts.length, 0);
+
+  own('b', ...rows);
+  const bridge = rows.filter((k) => k.split(',')[1] === '1');
+  own('a', ...bridge.slice(0, -1), ...rows.filter((k) => k.split(',')[1] === '-1'));
+  const [end, joint, ...middle] = rows.filter((k) => k.split(',')[1] === '0');
+  own('a', end, joint);
+  const cut = slice(b, 'a', bridge.at(-1));
+  assert.deepEqual([...cut].sort(), [...middle].sort());
+  b.aims = { a: bridge.at(-1) };
+  const before = landScore(b, 'a');
+  war(b, { a: 2, b: 0 });
+  assert.ok(middle.every((k) => b.cells[k].owner === 'a'));
+  const income = 2 * Object.values(b.cells).filter((c) => c.point === 'record').length;
+  assert.equal(landScore(b, 'a') - before, 2 * (middle.length + 1) + income + b.gains.filter((g) => g.kind === 'goal').length * 8);
 });

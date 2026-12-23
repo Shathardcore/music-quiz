@@ -1,7 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
-import { FIGHT_START, castleSvg, createField, pointSvg } from './field.js';
+import { FIGHT_START, castleSvg, createField, pointSvg, scissorsSvg } from './field.js';
 import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
@@ -1547,13 +1547,18 @@ function fieldText() {
     if (mine?.won && mine.castle && towersOf(mine.to)) lines.push(t('towersLeft', { n: towersOf(mine.to) }));
     if (hit && !home) lines.push(t('yourTowersLeft', { n: towersOf(hit.to) }));
     if (lost) lines.push(t('landLost', { n: lost }));
+    const cutBy = (f) => field.cuts.filter(f).reduce((n, c) => n + c.keys.length, 0);
+    const [gained, cutOff] = [cutBy((c) => c.by === me), cutBy((c) => c.owner === me)];
+    if (gained) lines.push(t('youCut', { n: gained }));
+    if (cutOff) lines.push(t('youWereCut', { n: cutOff }));
     if (held) lines.push(t('raidHeld', { n: held }));
     return [home ? t('yourCastleFell') : mine ? t(mine.won ? (mine.castle ? (mine.fell ? 'castleTaken' : 'towerDown') : 'landTaken') : 'raidFailed') : t('fightOver'), lines.join('. ')];
   }
   if (isWatching(self())) return [t('watching'), ''];
   if (phase === 'aim') {
     const { rival } = clash();
-    if (rival) return [t('yourTarget', { name: nameOf(rival) }), t('canChange')];
+    const slice = field.slices[field.raids.find((x) => x.by === me)?.to];
+    if (rival) return [t('yourTarget', { name: nameOf(rival) }), slice ? t('willCut', { n: slice.length }) : t('canChange')];
     return field.picking.length ? [t('chooseTarget'), t('aimHint')] : [t('noTarget'), ''];
   }
   const { queue, picker } = field.share;
@@ -1593,7 +1598,7 @@ function howTo() {
     return el('li', pic, el('span', el('b', t(title)), t(about)));
   };
   const note = '<svg viewBox="0 0 40 40"><path d="M15 30V9l17-4v21" fill="none" stroke="#a8cf62" stroke-width="3.500" stroke-linejoin="round"/><ellipse cx="11" cy="30" rx="5.500" ry="4.500" fill="#a8cf62"/><ellipse cx="28" cy="26" rx="5.500" ry="4.500" fill="#a8cf62"/></svg>';
-  return el('ul.howto', row(note, 'howSum', 'howSumAbout'), row(swords('foe').innerHTML, 'howRaid', 'howRaidAbout'), row(castleSvg(1), 'howCastle', 'howCastleAbout'), row(pointSvg('record'), 'howPoints', 'howPointsAbout'),
+  return el('ul.howto', row(note, 'howSum', 'howSumAbout'), row(swords('foe').innerHTML, 'howRaid', 'howRaidAbout'), row(castleSvg(1), 'howCastle', 'howCastleAbout'), row(scissorsSvg, 'howCut', 'howCutAbout'),
     el('li', el('button.btn', { type: 'button', 'data-ready': '', onclick: () => send({ type: 'tap', key: 'ready' }) }, t('understood'))));
 }
 
