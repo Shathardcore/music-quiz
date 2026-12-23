@@ -422,7 +422,7 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 .cuts:hover path:not(.sounding) { fill: #a5cb5a1c; }
 .cuts button { position: absolute; width: 2.2em; height: 2.2em; margin: -1.1em; border-radius: 50%; font: 700 1.6rem/1 var(--serif); color: var(--cream); text-shadow: 0 1px 3px #000; }
 .cuts button.sounding { color: var(--ink); text-shadow: none; }
-.disc:has(.cuts) .arm { pointer-events: none; }
+.disc:has(.cuts) .arm { z-index: 2; pointer-events: none; } /* игла поверх частей, но нажатия проходят сквозь неё */
 .ring { position: absolute; inset: 0; transform: rotate(-90deg); width: 100%; height: 100%; }
 .ring circle { fill: none; stroke-width: 1.5; }
 .ring .track { stroke: #161f1299; }
@@ -832,8 +832,8 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 /* Телефон вертикально: вопрос, трек и лайк стоят справа от пластинки, чтобы все ответы были видны без прокрутки */
 @media (max-width: 760px) and (orientation: portrait) {
   .stage { grid-template-columns: 116px minmax(0, 1fr); grid-auto-rows: auto; align-items: center; gap: 0 18px; }
-  .stage:has(.cuts) { grid-template-columns: 158px minmax(0, 1fr); }
-  .stage:has(.cuts) .key { display: block; width: 18px; }
+  .stage.sliced { grid-template-columns: 158px minmax(0, 1fr); }
+  .stage.sliced .key { display: block; width: 18px; }
   .deck, .main { display: contents; }
   .stage .disc { grid-area: 1 / 1 / span 3; }
   .verdict, .stage .track, .stage .like { grid-column: 2; justify-self: start; text-align: left; min-height: 0; }
@@ -925,7 +925,7 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
   .answer { min-height: 54px; padding-block: 6px; }
   .answers, .typing, .main > .btn, .stage .boardbox { margin-top: 10px; }
   .stage { grid-template-columns: 92px minmax(0, 1fr); }
-  .stage:has(.cuts) { grid-template-columns: 130px minmax(0, 1fr); }
+  .stage.sliced { grid-template-columns: 130px minmax(0, 1fr); }
   .answer:has(.rank) { min-height: 0; padding-block: 4px; }
   .verdict p + p { -webkit-line-clamp: 2; }
   .stage .track span { -webkit-line-clamp: 1; }
@@ -972,8 +972,8 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 
   .stage { grid-template-columns: 170px minmax(0, 1fr); gap: 8px 24px; align-content: start; }
   .stage .disc { width: 120px; }
-  .stage .disc:has(.cuts) { width: 160px; }
-  .stage:has(.cuts) .key { display: block; width: 18px; }
+  .stage.sliced .disc { width: 160px; }
+  .stage.sliced .key { display: block; width: 18px; }
   .deck { gap: 5px; }
   .stage .track b { font-size: 1rem; }
   .stage .track { font-size: .88rem; line-height: 1.25; }
@@ -1054,6 +1054,65 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
   .howto li > span:last-child { font-size: .88rem; }
   .howto .btn { min-height: 40px; padding-block: 6px; }
 }
+/* Раунд: место под результат, трек, «Лайкнуть» и «Дальше» занято с самого начала, чтобы пластинка и варианты не сдвигались.
+   Высоты взяты по самому длинному содержимому, лишнее уходит вверх. Поле «Захвата» устроено отдельно (.campaign). */
+.btn.later { visibility: hidden; }
+.under { display: grid; gap: 18px; justify-items: center; align-content: start; height: 100px; }
+.canlike .under { height: 168px; }
+.stage .verdict { height: 122px; min-height: 0; }
+.stage.alone .verdict { height: 92px; }
+.stage.typed { align-items: start; }
+.stage .answer:has(.rank) { padding-block: 5px; }
+.stage .rival { min-height: 84px; }
+/* Кто что выбрал: метки лежат на нижнем краю варианта и не раздвигают его */
+.stage .picks { position: absolute; right: 8px; bottom: -10px; flex-wrap: nowrap; gap: 5px; max-width: calc(100% - 16px); }
+.stage .pick-chip { padding: 2px 9px 2px 2px; border-radius: 15px; background: var(--night); color: var(--cream); }
+.stage .pick-chip .ava { width: 24px; height: 24px; flex: none; }
+.stage .crowd .pick-chip { padding: 2px; }
+.stage .crowd .pick-chip span + span { display: none; }
+.stage .crowd .pick-chip + .pick-chip { margin-left: -10px; }
+@media (max-width: 1180px), (max-height: 500px) { .stage { align-items: start; } }
+@media (max-width: 760px), (max-height: 500px) {
+  .stage .pick-chip { padding: 2px; }
+  .stage.sliced .crowd .pick-chip + .pick-chip { margin-left: -15px; }
+  .stage .board tr { min-height: 40px; } /* прибавка после раунда чуть выше имени */
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .under { display: contents; }
+  .stage { grid-template-rows: 92px 70px 0; align-content: start; padding-top: clamp(0px, (var(--screen) - 760px) * .2, 40px); }
+  .stage.canlike { grid-template-rows: 92px 70px 52px; }
+  .stage .disc { align-self: center; }
+  .stage .verdict { height: 92px; }
+  .stage.revealed .verdict .big { font-size: 1.4rem; }
+  .stage:not(:has(div.track)) .verdict { grid-row: 1 / span 3; align-self: center; height: auto; }
+  .stage .track { align-self: start; }
+  .stage .track span { -webkit-line-clamp: 1; }
+  .stage .rival { min-height: 74px; }
+  .hold { grid-column: 1 / -1; margin-top: 16px; }
+  .stage :is(.typing, .hold) { min-height: 336px; align-content: start; } /* как четыре варианта, которые встанут сюда после ответа */
+  .stage.alone :is(.typing, .hold) { min-height: 414px; }
+  .stage.sliced .hold { min-height: 400px; }
+  .stage.alone.sliced .hold { min-height: 466px; }
+}
+@media (max-width: 760px) and (max-height: 600px) and (orientation: portrait) {
+  .stage { grid-template-rows: 74px 66px 0; }
+  .stage.canlike { grid-template-rows: 74px 66px 48px; }
+  .stage .verdict { height: 74px; }
+  .stage.alone .scorecard dl { display: none; }
+  .stage.sliced .answer .text > * { -webkit-line-clamp: 1; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .under { gap: 5px; height: 74px; }
+  .canlike .under { height: 118px; }
+  .stage .verdict, .stage.alone .verdict { height: 70px; }
+  .stage :is(.typing, .hold) { min-height: 190px; align-content: start; }
+  .stage.alone.sliced .scorecard dl { display: none; }
+  .stage.sliced .hold { min-height: 226px; }
+  .stage .main { position: relative; }
+  .stage.alone .verdict { padding-right: 150px; }
+  .stage.alone .main > .btn { position: absolute; top: 12px; right: 0; width: 140px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glow { animation: none; }
   body::before, .vinyl::before, .label img, .reel, .pick-chip { animation: none; }

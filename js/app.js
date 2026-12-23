@@ -1451,7 +1451,12 @@ function gameScreen(discNode, under, main) {
     showField();
     return;
   }
-  const stage = el('section.stage', el('div.deck', discNode, under), el('div.main', main), el('div.boardbox', { 'data-board': '' }, standings()));
+  const stage = el('section.stage', el('div.deck', discNode, el('div.under', under)), el('div.main', main), el('div.boardbox', { 'data-board': '' }, standings()));
+  // По этим классам style.css занимает место под всё, что появится после ответа.
+  stage.classList.toggle('alone', state.solo);
+  stage.classList.toggle('canlike', Boolean(likes));
+  stage.classList.toggle('sliced', state.settings.mode === 'popular' && !isHigher());
+  stage.classList.toggle('typed', state.settings.mode === 'typed');
   stage.classList.toggle('playing', !audio.paused);
   stage.classList.toggle('revealed', state.phase === 'reveal');
   app.replaceChildren(bar(), stage);
@@ -1460,7 +1465,11 @@ function gameScreen(discNode, under, main) {
 function loading(fresh) {
   if (state.round) loadAudio(state.n, state.round);
   if (fresh && state.round === null) tick({ pitch: 700, body: 90, level: 1.4 }); // пластинка легла на диск
-  if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', t('loadingRound')), el('p', { 'data-waiting': '' })));
+  const four = !state.field && state.settings.mode !== 'whose' && !isHigher();
+  if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, [
+    el('div.verdict', el('p.big', t('loadingRound')), el('p', { 'data-waiting': '' })),
+    four && el('div.hold'), // место под четыре варианта, чтобы с их приходом экран не менял размер
+  ]);
   app.querySelector('[data-waiting]').textContent = state.waiting?.length ? t('waitingFor', { names: state.waiting.join(', ') }) : '';
 }
 
@@ -1755,7 +1764,7 @@ function answerButton(o, i) {
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el(player ? 'button.answer.person' : 'button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
     player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
-    el('span.text', el('b', o.title), o.artist && el('span', credits(o)), o.rank && el('span.rank', t('popularity', { n: Math.round(o.rank / 10_000) }))),
+    el('span.text', el('b', o.title), o.artist && el('span', credits(o)), (o.rank || state.round.clips) && el('span.rank', o.rank ? t('popularity', { n: Math.round(o.rank / 10_000) }) : '\u00a0')),
     el('span.picks'));
 }
 
@@ -1837,7 +1846,7 @@ function round(fresh) {
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
         state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
-        !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
+        state.solo && !(playing && r.kind === 'typed') && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
       ]);
     if (playing) {
       const end = performance.now() + r.leftMs;
@@ -1896,6 +1905,7 @@ function round(fresh) {
     b.classList.toggle('right', right);
     b.classList.toggle('faded', !playing && !right && r.mine !== i);
     const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
+    b.querySelector('.picks').classList.toggle('crowd', picks.length > 2);
     b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span.pick-chip', avatar(p), el('span', p.name))));
   });
   app.querySelector('[data-board]').replaceChildren(...[standings()].flat());
