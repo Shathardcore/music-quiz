@@ -11,7 +11,7 @@ export function readCode(text) {
 }
 export const showCode = (code) => `${code.slice(0, 5)}-${code.slice(5)}`;
 
-/** status: 404 профиля нет, 429 слишком часто, 0 нет сети. */
+/** status: 404 профиля нет, 409 ник занят, 429 слишком часто, 0 нет сети. */
 export class ProfileError extends Error {
   constructor(status) {
     super(`profile: ${status}`);
@@ -19,14 +19,16 @@ export class ProfileError extends Error {
   }
 }
 
-async function call(path, body) {
+async function call(path, body, wait = 15_000) {
   // Без content-type браузер не делает лишний предварительный запрос
-  const res = await fetch(URL + path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const res = await fetch(URL + path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(wait) }).catch(() => null);
   if (!res?.ok) throw new ProfileError(res?.status ?? 0);
   return res.json();
 }
 export const saveProfile = (code, data) => call('save', { code, data });
 export const loadProfile = (code) => call('load', { code });
+/** Свободен ли ник среди профилей. Если сервер молчит, играть это не мешает. */
+export const isFree = (name, code) => call('name', { name, code }, 2500).then((r) => r.free !== false, () => true);
 export const forgetProfile = (code) => call('forget', { code });
 
 // ---------- содержимое ----------

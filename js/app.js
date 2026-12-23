@@ -7,7 +7,7 @@ import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
 import { reverseClip } from './reverse.js';
-import { ProfileError, forgetProfile, loadProfile, newCode, open as openData, pack, readCode, saveProfile, showCode } from './profile.js';
+import { ProfileError, forgetProfile, isFree, loadProfile, newCode, open as openData, pack, readCode, saveProfile, showCode } from './profile.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { boardOf, createRecords, tableOf, TABLES, withBonus, withOldTyped } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
@@ -461,7 +461,10 @@ function keepProfile() {
   if (!profile || !visitor) return;
   store.set('profile', { ...profile, dirty: true });
   clearTimeout(keeping);
-  keeping = setTimeout(() => sendProfile().catch((e) => console.warn(e)), 2000); // не ушло сейчас, уйдёт при следующем запуске
+  keeping = setTimeout(() => sendProfile().catch((e) => { // не ушло сейчас, уйдёт при следующем запуске
+    if (e.status === 409) toast(t('nameTaken'));
+    else console.warn(e);
+  }), 2000);
 }
 async function sendProfile(code = store.get('profile').code) {
   const { at } = await saveProfile(code, pack({ name: store.get('name') ?? '', cat: myCat(), visitor }));
@@ -472,7 +475,11 @@ function applyProfile(code, { data, at }) {
   if (!saved) throw new ProfileError(404);
   visitor = saved.visitor;
   store.set('guest', visitor);
-  if (saved.name) store.set('name', saved.name);
+  if (saved.name) {
+    store.set('name', saved.name);
+    const field = app.querySelector('[autocomplete=nickname]');
+    if (field) field.value = saved.name;
+  }
   if (saved.cat !== null) store.set('cat', saved.cat);
   store.set('profile', { code, at });
 }
@@ -486,10 +493,7 @@ async function syncProfile() {
     if (store.get('profile').dirty) await sendProfile();
     else if (fresh.at > profile.at && !link) {
       applyProfile(profile.code, fresh);
-      if (redraw === home) {
-        app.querySelector('[autocomplete=nickname]').value = store.get('name') ?? '';
-        home();
-      }
+      if (redraw === home) home();
     }
   } catch (e) {
     if (e.status === 404) store.set('profile', null); // удалён на другом устройстве, музыка здесь остаётся
@@ -497,11 +501,25 @@ async function syncProfile() {
   }
 }
 
-function profileDialog() {
+/** Ники гостей не повторяются: занятый ник принадлежит тому, у кого есть код от его профиля. */
+const nicks = new Map();
+function nickFree(name) {
+  if (member()) return Promise.resolve(true); // имена вошедших через Spotify и YouTube не проверяем
+  if (!nicks.has(name)) {
+    nicks.set(name, isFree(name, store.get('profile')?.code));
+    setTimeout(() => nicks.delete(name), 60_000);
+  }
+  return nicks.get(name);
+}
+
+/** taken: ник, который уже занят чужим профилем. */
+function profileDialog({ taken } = {}) {
+  const typed = app.querySelector('[autocomplete=nickname]')?.value.trim();
+  if (typed && !taken) store.set('name', typed);
   const profile = store.get('profile');
   const wrong = el('p.wrong', { role: 'alert', hidden: true }); // всплывающее сообщение осталось бы под окном
   const failed = (e) => {
-    wrong.textContent = t(e instanceof ProfileError && { 404: 'noProfile', 429: 'tooOften' }[e.status] || 'profileFailed');
+    wrong.textContent = t(e instanceof ProfileError && { 404: 'noProfile', 409: 'nameTaken', 429: 'tooOften' }[e.status] || 'profileFailed');
     wrong.hidden = false;
   };
   /** Кнопка не нажимается второй раз, пока сервер отвечает. */
@@ -516,6 +534,7 @@ function profileDialog() {
   };
   const again = () => {
     box.close();
+    box.remove();
     home();
   };
   const input = el('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 14, placeholder: 'ABCDE-FGH23', onkeydown: (e) => e.key === 'Enter' && enterKey.click() });
@@ -523,6 +542,7 @@ function profileDialog() {
     const code = readCode(input.value);
     if (!code) throw new ProfileError(404);
     applyProfile(code, await loadProfile(code));
+    nicks.clear();
     again();
   });
   const copy = profile && action('', t('copyCode'), async () => {
@@ -535,6 +555,7 @@ function profileDialog() {
     el('div.row',
       action('.quiet.small', t('logout'), async () => {
         store.set('profile', null);
+        nicks.clear();
         again();
       }),
       action('.quiet.small', t('deleteProfile'), async (b) => {
@@ -548,9 +569,16 @@ function profileDialog() {
         store.set('profile', null);
         again();
       }))] : [
-    visitor && el('p', t('profileOffer')),
-    visitor && action('', t('createProfile'), async () => {
+    taken && el('p', t('isItYou', { name: taken })),
+    visitor && !taken && el('p', t('profileOffer')),
+    visitor && !taken && action('', t('createProfile'), async () => {
+      if (!store.get('name')) {
+        wrong.textContent = t('needName');
+        wrong.hidden = false;
+        return;
+      }
       await sendProfile(newCode());
+      nicks.clear();
       again();
       profileDialog();
     }),
@@ -793,7 +821,7 @@ function loginScreen(error) {
     el('button.btn', { type: 'button', onclick: startLogin }, t('spotifyLogin')),
     GOOGLE_CLIENT_ID && el('button.btn', { type: 'button', onclick: youtubeConsent }, t('youtubeLogin')),
     el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest')),
-    el('button.btn.quiet', { type: 'button', onclick: profileDialog }, t('byCode')), installHint()));
+    el('button.btn.quiet', { type: 'button', onclick: () => profileDialog() }, t('byCode')), installHint()));
 }
 
 /** Поиск и выбор до пяти артистов. changed(список) зовётся после каждого выбора. */
@@ -1087,9 +1115,22 @@ function home() {
   const calm = invited || seat; // главная кнопка уже есть, остальные зелёные
   const cats = app.querySelector('.cats');
   const newcomer = cats ? !cats.hidden : !likes && myCat() === null; // открытый выбор остаётся открытым
-  const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
+  const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true, onchange: () => name.value.trim() && nickFree(name.value.trim()) }); // ответ придёт раньше, чем нажмут кнопку
   const code = el('input', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
-  const go = (create) => {
+  let asking = false; // второе нажатие, пока сервер отвечает, не должно войти дважды
+  const allowed = async () => {
+    const nick = name.value.trim();
+    if (asking) return false;
+    asking = true;
+    const free = !nick || await nickFree(nick);
+    asking = false;
+    if (free) return name.isConnected;
+    if (store.get('profile')) toast(t('nameTaken'));
+    else profileDialog({ taken: nick });
+    name.focus();
+    return false;
+  };
+  const go = async (create) => {
     if (!name.value.trim()) {
       name.focus();
       toast(t('needName'));
@@ -1100,6 +1141,7 @@ function home() {
       toast(t('needCode'));
       return;
     }
+    if (!await allowed()) return;
     if (create) enter(host, name.value.trim());
     else if (seat && seat.code === code.value.trim().toUpperCase()) comeBack({ ...seat, name: name.value.trim() });
     else enter(guest, name.value.trim(), code.value.trim().toUpperCase());
@@ -1107,7 +1149,7 @@ function home() {
   const join = el('button.btn', { type: invited ? 'submit' : 'button', onclick: (e) => { e.preventDefault(); go(false); } }, t('join'));
   if (!invited || seat) join.classList.add('quiet');
   const create = el(calm ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));
-  const alone = el(calm ? 'button.btn.quiet' : 'button.btn.light', { type: 'button', onclick: () => enter(solo, name.value.trim()) }, t('playSolo'));
+  const alone = el(calm ? 'button.btn.quiet' : 'button.btn.light', { type: 'button', onclick: async () => await allowed() && enter(solo, name.value.trim()) }, t('playSolo'));
   const joinRow = el('div.row', el('label.field', t('roomCode'), code), join);
   const leaveSpotify = () => {
     likes = null;
@@ -1134,7 +1176,7 @@ function home() {
     el('div.musicbox',
       visitor && service('artists', t('myMusic'), [visitor.artists.length > 0 && el('span.line', visitor.artists.map((a) => a.name).join(', ')), visitor.list && el('span.line', { 'data-songs': '' }, songsText(visitor.list))],
         key(t('edit'), () => guestScreen({ ...guestDraft(), tab: visitor.list ? 'songs' : 'artists' }))),
-      visitor && service('artists', t('profile'), t(store.get('profile') ? 'profileOn' : 'profileOff'), key(t(store.get('profile') ? 'showCode' : 'save'), profileDialog)),
+      visitor && service('artists', t('profile'), t(store.get('profile') ? 'profileOn' : 'profileOff'), key(t(store.get('profile') ? 'showCode' : 'save'), () => profileDialog())),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
         !extra && key(t('moreMusic'), startLogin), sourceSwitches('spotify'))
         : service('spotify', 'Spotify', null, key(t('connect'), startLogin)),
