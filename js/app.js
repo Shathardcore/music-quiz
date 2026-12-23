@@ -460,7 +460,7 @@ async function comeBack(old) {
 }
 
 /** connect: host, guest или solo из net.js. */
-function enter(connect, name, code = '', past = {}) {
+function enter(connect, name, code = '', past = {}, mode = null) {
   if (name) store.set('name', name);
   unlockAudio();
   redraw = () => intro([el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back'))]);
@@ -487,7 +487,7 @@ function enter(connect, name, code = '', past = {}) {
         keepAwake();
         queueMicrotask(() => {
           introduce();
-          if (connect !== guest && !again) send({ type: 'settings', artists: savedArtists() });
+          if (connect !== guest && !again) send({ type: 'settings', artists: savedArtists(), mode });
         });
       }
     },
@@ -570,9 +570,8 @@ function langSwitch() {
     } }, name)));
 }
 
-/** Пасхалка: пять быстрых нажатий по пластинке на главной открывают соседнюю игру. */
-function secretDisc() {
-  const node = disc(drawing('span.big', letterG()));
+/** Пасхалка на главной: пять быстрых нажатий по предмету. */
+function secret(node, open) {
   let taps = 0;
   let timer;
   node.addEventListener('click', () => {
@@ -582,11 +581,16 @@ function secretDisc() {
     taps++;
     tick({ pitch: 1500 + taps * 400, body: 120 + taps * 40 });
     buzz(8);
-    node.animate([{ transform: 'none' }, { transform: `scale(${1 - taps * 0.012}) rotate(${taps * 3}deg)` }, { transform: 'none' }], 220);
-    if (taps === 5) location.href = 'https://shathardcore.github.io/gamezus/';
+    node.animate([{}, { scale: String(1 - taps * 0.012), rotate: `${taps * 3}deg` }, {}], 220);
+    if (taps === 5) open();
   });
   return node;
 }
+const secretDisc = () => secret(disc(drawing('span.big', letterG())), () => (location.href = 'https://shathardcore.github.io/gamezus/'));
+const secretCassette = () => secret(cassette(), () => {
+  if (!member() && !visitor) toast(t('needMusic'));
+  else enter(host, app.querySelector('[autocomplete=nickname]')?.value.trim() || store.get('name'), '', {}, 'conquest');
+});
 
 /** music: панели сервисов. На большом экране они справа под пластинкой, на телефоне на своей вкладке. */
 function intro(content, music) {
@@ -597,7 +601,7 @@ function intro(content, music) {
       music && pager('home', { game: t('game'), music: t('music') }),
       el('div.body', { 'data-page': 'game' }, content)),
     el('div.side',
-      el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), cassette())),
+      el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), secretCassette())),
       music && el('div.shelf', { 'data-page': 'music' }, music))));
   showPage();
   fit('home');
@@ -1006,7 +1010,7 @@ const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.i
 const duelName = () => (state.solo ? 'endless' : 'duel'); // в игре одному те же сердечки, но раунды без конца
 const isHigher = (mode = state.settings.mode) => mode === 'popular' && state.settings.higher;
 const isSeries = (mode) => Boolean(state.solo) && isHigher(mode); // до первой ошибки
-const isDuel = (mode = state.settings.mode) => isSeries(mode) || (state.settings.duel && !NO_DUEL.includes(mode));
+const isDuel = (mode = state.settings.mode) => isSeries(mode) || Boolean(state.settings.duel && !NO_DUEL.includes(mode));
 const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
 
 /** Рубильник hard или duel: рычаг опущен на контакт, значит включено. */
@@ -1082,7 +1086,11 @@ function lobby(fresh) {
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
-  $('[data-rounds]').hidden = isDuel() || state.settings.mode === 'conquest'; // дуэль идёт, пока не останется один
+  // Дуэль идёт, пока не останется один. Без конца и в «Захвате» раунды просто гаснут: строка остаётся, чтобы высота не менялась.
+  const noRounds = isDuel() || state.settings.mode === 'conquest';
+  $('[data-rounds]').hidden = isDuel() && !state.solo;
+  $('[data-rounds]').classList.toggle('off', noRounds);
+  if (noRounds) for (const b of app.querySelectorAll('[data-rounds] button')) b.disabled = true;
   $('[data-hearts]').hidden = !isDuel() || state.solo;
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
