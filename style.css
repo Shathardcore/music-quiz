@@ -235,6 +235,19 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 dialog { border: 0; margin: auto; width: min(400px, calc(100% - 36px)); }
 dialog::backdrop { background: #0b1209b3; }
 dialog .btn { flex: 1 1 130px; }
+.top10 { width: min(460px, calc(100% - 36px)); }
+.top10[open] { display: flex; flex-direction: column; gap: 14px; max-height: calc((var(--screen) - 36px) / var(--fit)); }
+.top10 .btn { flex: none; }
+.tophead, .topline { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.topline { justify-content: flex-start; flex-wrap: wrap; }
+select { width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 9px; background: #f6efcf; color: inherit; font: inherit; font-weight: 600; box-shadow: inset 0 2px 5px #1a24145c; }
+.toplist { min-height: 120px; overflow-y: auto; scrollbar-width: thin; }
+.toplist .people { grid-template-columns: minmax(0, 1fr); }
+.toplist li { padding: 2px 8px; border-radius: 8px; }
+.toplist .mine { position: sticky; inset-block: 0; background: #cfd795; }
+.toplist .place { min-width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.topfoot { display: grid; gap: 10px; justify-items: start; }
+.lobby [data-top] { margin-top: 14px; justify-self: start; }
 
 /* Комната */
 .invite { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }

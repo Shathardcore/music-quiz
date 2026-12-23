@@ -6,6 +6,7 @@ import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
+import { createRecords, isBoard } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
@@ -872,7 +873,8 @@ function lobby(fresh) {
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30]))),
-        el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' })),
+        el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }),
+            state.solo && topButton()),
         el('div.launch',
             el('button.btn', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
             el('p', { 'data-wait': '' }))));
@@ -920,7 +922,79 @@ const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 function saveRecord() {
   const { mode } = state.settings;
   const [{ score }] = state.players;
-  if (score > record(mode)) store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
+  if (score <= record(mode)) return;
+  store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
+  store.set('recordRounds', { ...store.get('recordRounds'), [recordKey(mode)]: state.n });
+}
+
+// ---------- общая таблица рекордов ----------
+
+const online = createRecords(store);
+const myName = () => store.get('name') || t('player');
+const syncRecords = () => online.sync(myName(), myCat());
+/** 'liked-hard:10:20' словами. */
+function boardName(board) {
+  const [mode, rounds, time] = board.split(':');
+  const [id, hard] = mode.split('-');
+  return [t(id), hard && t('hard').toLowerCase(), rounds === 'endless' ? t('endless').toLowerCase() : t('nRounds', { n: Number(rounds) }), seconds(time * 1000, 0)].filter(Boolean).join(', ');
+}
+const topButton = () => el('button.btn.quiet.small', { type: 'button', 'data-top': '', onclick: topDialog }, t('topTable'));
+
+/** Таблица для выбранного режима и настроек, в списке остальные, где уже есть рекорды. Без согласия игрок только смотрит. */
+function topDialog() {
+  const current = recordKey(state.settings.mode);
+  const pick = el('select', { 'aria-label': t('mode'), onchange: () => load() });
+  const options = (boards) => {
+    const chosen = pick.value || current;
+    pick.replaceChildren(...[...new Set([current, ...boards])].map((id) => el('option', { value: id }, boardName(id))));
+    pick.value = chosen;
+  };
+  options([]);
+  let asked = 0;
+  const list = el('div.toplist', { 'aria-live': 'polite' });
+  const foot = el('div.topfoot');
+  const box = el('dialog.panel.top10', { 'aria-labelledby': 'toptitle', onclose: () => box.remove() },
+    el('div.tophead', el('h2', { id: 'toptitle' }, t('topTable')), el('button.btn.quiet.small', { type: 'button', autofocus: true, onclick: () => box.close() }, t('close'))),
+    pick, list, foot);
+  const row = (r) => el(r.me ? 'li.mine' : 'li', el('span.place', String(r.place)), avatar({ name: r.name, color: r.place % 8, avatar: r.avatar }), el('span.who', el('span.nick', { title: r.name }, r.name)), el('b.points', String(r.score)));
+
+  async function load(before) {
+    const n = ++asked;
+    list.replaceChildren(el('p', t('loadingTop')));
+    try {
+      await (before ? before() : syncRecords());
+      const { rows, me: mine, boards = [] } = await online.top(pick.value);
+      if (n !== asked) return; // уже выбрали другую таблицу
+      options(boards.map(([id]) => id).filter(isBoard));
+      list.replaceChildren(!rows.length ? el('p', t('topEmpty'))
+        : el('ol.people', rows.map(row), mine && !rows.some((r) => r.me) && row({ ...mine, me: true })));
+    } catch (e) {
+      console.warn(e);
+      if (n !== asked) return;
+      list.replaceChildren(el('p', t('topFailed')), el('button.btn.quiet.small', { type: 'button', onclick: () => load(before) }, t('retry')));
+    }
+    drawFoot();
+  }
+  function drawFoot() {
+    if (online.joined()) foot.replaceChildren(el('button.btn.quiet.small', { type: 'button', onclick: () => load(() => online.forget()) }, t('leaveTop')));
+    else foot.replaceChildren(el('p', t('topConsent')), el('button.btn', { type: 'button', onclick: () => load(() => online.join(myName(), myCat())) }, t('joinTop')));
+  }
+  drawFoot();
+  document.body.append(box);
+  box.showModal();
+  load();
+}
+
+/** После игры: место игрока рядом с кнопкой таблицы. */
+function topLine() {
+  const place = el('span');
+  const key = recordKey(state.settings.mode);
+  if (online.joined()) {
+    syncRecords().then(() => online.top(key)).then(({ me: mine, total }) => {
+      if (mine) place.textContent = t('topPlace', { place: mine.place, total });
+    }).catch((e) => console.warn(e)); // рекорд уйдёт в следующий раз
+  }
+  return el('div.topline', topButton(), place);
 }
 
 /** Имя в одну строку (длинное обрезается многоточием), под ним подробности через запятую. */
@@ -937,7 +1011,7 @@ function avatar(p) {
   else letter();
   return face;
 }
-const seconds = (ms) => t('seconds', { n: number(ms / 1000, 1) });
+const seconds = (ms, digits = 1) => t('seconds', { n: number(ms / 1000, digits) });
 
 function disc(inner, ring) {
   const arm = el('div.arm', { 'aria-hidden': 'true' });
@@ -997,7 +1071,10 @@ function scoreCard() {
       el('div', el('dt', t('record')), el('dd', !best ? t('notYet') : me.score > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.small', { type: 'button', onclick: () => {
-      if (state.duel) saveRecord(); // бесконечную игру можно закончить самому, счёт не пропадает
+      if (state.duel) { // бесконечную игру можно закончить самому, счёт не пропадает
+        saveRecord();
+        syncRecords().catch((e) => console.warn(e));
+      }
       send({ type: 'lobby' });
     } }, t('endGame')));
 }
@@ -1278,7 +1355,8 @@ function soloFinal() {
         fact(t('guessed'), `${stats.right}/${stats.total}`),
         fact(t('bestStreak'), String(stats.best)),
         fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs))),
-      markRow(stats.marks))),
+      markRow(stats.marks),
+      topLine())),
     el('div.row.acts',
       el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')),
       el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode'))),
@@ -1319,3 +1397,4 @@ async function boot() {
 
 document.documentElement.lang = getLang();
 boot();
+syncRecords().catch((e) => console.warn(e)); // рекорды, которые не ушли в прошлый раз

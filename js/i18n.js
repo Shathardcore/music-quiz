@@ -209,6 +209,17 @@ const TEXT = {
   newRecord: ['Новый рекорд! Прошлый: {n}', 'Новий рекорд! Минулий: {n}', 'New record! The last one was {n}'],
   firstRecord: ['Первый рекорд', 'Перший рекорд', 'First record'],
   sameRecord: ['Повторение рекорда', 'Повторення рекорду', 'Record matched'],
+  topTable: ['Таблица рекордов', 'Таблиця рекордів', 'Leaderboard'],
+  topConsent: ['Все увидят твоё имя, котёнка и рекорды', 'Усі побачать твоє імʼя, котика й рекорди', 'Everyone will see your name, kitten and records'],
+  joinTop: ['Участвовать', 'Взяти участь', 'Join'],
+  leaveTop: ['Убрать мои рекорды', 'Прибрати мої рекорди', 'Remove my records'],
+  loadingTop: ['Загружаю', 'Завантажую', 'Loading'],
+  topEmpty: ['Пока никого', 'Поки нікого', 'Nobody here yet'],
+  topFailed: ['Таблица не загрузилась', 'Таблиця не завантажилася', 'The leaderboard did not load'],
+  topPlace: ['Место {place} из {total}', 'Місце {place} з {total}', 'Place {place} of {total}'],
+  retry: ['Ещё раз', 'Ще раз', 'Try again'],
+  close: ['Закрыть', 'Закрити', 'Close'],
+  nRounds: ['{n} раунд|{n} раунда|{n} раундов', '{n} раунд|{n} раунди|{n} раундів', '{n} round|{n} rounds'],
   toRecord: ['До рекорда: {n}', 'До рекорду: {n}', '{n} short of the record'],
 };
 

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
+import { createRecords, unsent } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { toTracks } from '../js/spotify.js';
 import { isReturn, toTracks as fromYoutube } from '../js/youtube.js';
@@ -595,4 +596,35 @@ test('после выхода ведущего уход гостей не воз
   const before = [got.length, saved.length];
   room.leave('boris', bye);
   assert.deepEqual([got.length, saved.length], before);
+});
+
+test('в общую таблицу уходят только новые рекорды, а после смены имени все', () => {
+  const best = { 'liked:10:20': 500, 'typed-hard:10:20': 9, 'similar-hard:endless:30': 700, 'liked:5:10': 0 };
+  const sent = { name: 'Аня', avatar: 1, best: { 'liked:10:20': 500 } };
+  assert.deepEqual(unsent(best, sent, 'Аня', 1), [['similar-hard:endless:30', 700]]);
+  assert.equal(unsent(best, sent, 'Оля', 1).length, 2);
+  assert.equal(unsent(best, null, 'Аня', 1).length, 2);
+  assert.deepEqual(unsent(null, null, 'Аня', 1), []);
+});
+
+test('без согласия рекорды не отправляются, удаление забывает ключ', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    calls.push([url.split('/').at(-1), JSON.parse(body)]);
+    return { ok: true, json: async () => ({ ok: true }) };
+  });
+  const data = { records2: { 'liked:10:20': 500, 'liked:endless:20': 900 }, recordRounds: { 'liked:endless:20': 12 } };
+  const online = createRecords({ get: (k) => data[k] ?? null, set: (k, v) => (data[k] = v) });
+  await online.sync('Аня', 1);
+  assert.equal(calls.length, 0);
+  await online.join('Аня', 1);
+  await online.sync('Аня', 1);
+  assert.equal(calls.length, 1);
+  const [, body] = calls[0];
+  assert.match(body.key, /^[0-9a-f]{32}$/);
+  assert.deepEqual(body.records, [{ board: 'liked:10:20', score: 500 }, { board: 'liked:endless:20', score: 900, rounds: 12 }]);
+  await online.forget();
+  assert.equal(online.joined(), false);
+  await online.sync('Аня', 1);
+  assert.equal(calls.length, 2);
 });
