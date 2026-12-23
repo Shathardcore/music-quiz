@@ -529,6 +529,14 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 .howto li > span:last-child { display: grid; line-height: 1.3; }
 .howto b { font-size: 1.1rem; }
 .howto .btn { width: 100%; margin-top: 6px; }
+/* Тайное задание в шапке */
+.goal { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 8px; border: 1.500px solid #e9c85c; border-radius: 9px; background: #10160d8c; color: var(--cream); font-weight: 600; font-size: .95rem; line-height: 1.15; }
+.goal .star { flex: none; width: 22px; height: 22px; }
+.goal svg { display: block; width: 100%; height: 100%; }
+.goal b { color: #e9c85c; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goal.done { background: #e9c85c; color: var(--ink); }
+.goal.done b { color: inherit; }
+.goal.done path { fill: var(--ink); }
 .bonuses { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .campaign .bonuses { grid-area: 5 / 2 / 6 / 4; margin-top: 22px; align-self: start; }
 .bonuses li { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 1rem; }
@@ -873,7 +881,8 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
   .campaign .picks { position: absolute; right: 4px; bottom: -9px; max-width: none; }
 }
 @media (max-width: 760px) and (orientation: portrait) {
-  .bar:has(+ .campaign) .modename { display: none; }
+  .goal { margin-inline: 4px; padding: 4px 8px 4px 6px; gap: 6px; font-size: .82rem; }
+  .goal .star { width: 18px; height: 18px; }
   .campaign { grid-template-columns: 78px minmax(0, 1fr); gap: 0 14px; }
   .campaign .verdict .big { font-size: 1.4rem; }
   .campaign div.track b { font-size: 1rem; }
@@ -890,6 +899,14 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
   .seat .points { margin-left: auto; font-size: 1.15rem; }
   .seat:not([data-sum='0'])::after { content: '♪' attr(data-sum); position: absolute; right: 5px; bottom: 0; font-size: .7rem; font-weight: 600; color: var(--ink-soft); }
   .seat:not([data-sum='0']) .points { transform: translateY(-6px); }
+}
+@media (max-width: 430px) and (orientation: portrait) {
+  .goal { margin-inline: 2px; padding-inline: 7px; gap: 5px; font-size: .75rem; }
+  .goal .star { display: none; }
+}
+@media (max-width: 370px) and (orientation: portrait) {
+  .bar:has(.goal) { gap: 5px; }
+  .goal { margin-inline: 0; font-size: .7rem; }
 }
 @media (max-width: 760px) and (max-height: 640px) and (orientation: portrait) {
   .campaign { grid-template-columns: 58px minmax(0, 1fr); }
