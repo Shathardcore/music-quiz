@@ -946,6 +946,19 @@ function hearts({ hearts: left, lost }, short = false) {
 /** Полоска раундов. */
 const steps = (n) => el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i')));
 
+const STAR = '<svg viewBox="-30 -30 60 60"><path d="M0-26L8-9 26-7 12 5 16 23 0 14-16 23-12 5-26-7-8-9z" fill="#e9c85c"/></svg>';
+
+/** Тайное задание игрока: видно всю партию, а другим не показывается. Пока идут бои, на нём прежнее число. */
+function goalChip() {
+  const { goal } = (fighting() && settled?.field) || state.field;
+  if (!goal) return null;
+  const done = goal.done >= goal.need;
+  const icon = el('span.star', { 'aria-hidden': 'true' });
+  icon.innerHTML = STAR;
+  return el(`span.goal${done ? '.done' : ''}`, { title: t('goalAbout') }, icon,
+    el('span.words', done ? t('goalDone') : t(`goal_${goal.kind}`)), el('b', done ? '+8' : `${goal.done}/${goal.need}`));
+}
+
 /** «Захват»: из чего состоит ход и что идёт сейчас. */
 function turnSteps() {
   const { track, sharing, extra } = state.field;
@@ -969,7 +982,7 @@ function bar() {
     inGame ? (state.field ? turnCounter() : counter(n, !state.duel && state.settings.rounds)) : logoButton('button.brand', mark() + wordmark()),
     inGame && state.duel && hearts(self()),
     inGame && !state.duel && (state.field ? state.phase !== 'intro' && turnSteps() : steps(n)),
-    inGame && el(state.duel ? 'span.modename.wide' : 'span.modename', modeName()),
+    inGame && (state.field ? goalChip() : el(state.duel ? 'span.modename.wide' : 'span.modename', modeName())),
     state.phase === 'lobby' && langSwitch(),
     canSetVolume && el('div.volume', volumeKnob(audio.volume, t('volume'), (v) => {
       audio.volume = v;
@@ -978,7 +991,7 @@ function bar() {
 }
 
 function render() {
-  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}:${state.field?.turn.n}:${state.field?.share?.picker}`;
+  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}:${state.field?.turn.n}:${state.field?.share?.claimed.length}:${state.field?.share?.picker}`;
   const fresh = key !== drawn;
   drawn = key;
   if (fresh) {
@@ -1564,8 +1577,8 @@ function fieldText() {
   const { queue, picker } = field.share;
   const mine = queue.findIndex((q) => q.id === me);
   if (picker !== me) return [t('picks', { name: nameOf(picker) }), queue[mine].left ? t('yourShare', { n: queue[mine].left }) : t('shareDone')];
-  const { all, left } = queue[mine];
-  return [left ? t('takeLand', { n: left }) : t('shareDone'), t('whyShare', { place: mine + 1, n: all })];
+  const { left } = queue[mine];
+  return [t(field.picking.length ? 'takeOne' : 'landTaken'), left ? t('yourShare', { n: left }) : t('shareDone')];
 }
 
 function showStep() {
@@ -1602,17 +1615,15 @@ function howTo() {
     el('li', el('button.btn', { type: 'button', 'data-ready': '', onclick: () => send({ type: 'tap', key: 'ready' }) }, t('understood'))));
 }
 
-/** Что дают особые клетки этого поля и тайное задание игрока. */
+/** Что дают особые клетки этого поля. */
 function bonuses() {
-  const { cells, goal } = state.field;
+  const { cells } = state.field;
   const row = (art, ...text) => {
     const pic = el('span.art3', { 'aria-hidden': 'true' });
     pic.innerHTML = art;
     return el('li', pic, el('span', ...text));
   };
-  const star = '<svg viewBox="-30 -30 60 60"><path d="M0-26L8-9 26-7 12 5 16 23 0 14-16 23-12 5-26-7-8-9z" fill="#e9c85c"/></svg>';
-  return el('ul.bonuses', goal && goal.done < goal.need && row(star, t(`goal_${goal.kind}`), el('b', ` ${goal.done}/${goal.need}`)),
-    ['record', 'amp', 'shop'].filter((kind) => cells.some((c) => c.point === kind)).map((kind) => row(pointSvg(kind), t(`point_${kind}`))));
+  return el('ul.bonuses', ['record', 'amp', 'shop'].filter((kind) => cells.some((c) => c.point === kind)).map((kind) => row(pointSvg(kind), t(`point_${kind}`))));
 }
 
 /** Бои, которые решают на этом дополнительном треке. */
@@ -1648,6 +1659,7 @@ function fieldStep(fresh) {
         if (state?.phase !== 'fight') return;
         showStep();
         app.querySelector('[data-board]').replaceChildren(...chips());
+        app.querySelector('.goal')?.replaceWith(goalChip());
         if (state.field.fights.some((x) => x.won)) buzz([20, 40, 20]);
       }, Math.max(0, fightsEnd - performance.now()) + 20);
     }

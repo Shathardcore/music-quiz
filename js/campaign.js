@@ -1,6 +1,6 @@
 import { aim, ampsOf, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, slice, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
 
-const TIMES = { aim: 12_000, turn: 3000, cell: 1700, away: 700, pause: 700, fight: 3500, cut: 2000, gains: 1600, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
+const TIMES = { aim: 12_000, turn: 6000, away: 600, pause: 450, fight: 3500, cut: 2000, gains: 1600, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
 const MAX_EXTRA = 10; // столько дополнительных треков за ход, потом клетка остаётся у хозяина
 const RANDOM = (list) => list[Math.floor(Math.random() * list.length)];
 
@@ -23,6 +23,7 @@ export class Campaign {
       extra: 0, // сколько дополнительных треков прозвучало в этом ходу
       order: [], // места в последнем мини-раунде
       quota: {}, // сколько клеток досталось каждому в этом разделе
+      last: null, // кто взял последнюю клетку
       claimed: [], // какие клетки уже взяты в этом разделе
     };
   }
@@ -56,6 +57,7 @@ export class Campaign {
         shareOut(board, data.order, data.sums);
         data.quota = { ...board.quota };
         data.claimed = [];
+        data.last = null;
         this.openShare();
         return true;
       }
@@ -199,32 +201,30 @@ export class Campaign {
 
   // ---------- раздел ----------
 
-  /** Землю берут по одному, от первого места к последнему: так видно, кто что взял. */
+  /** Землю берут по одной клетке по кругу, от первого места к последнему. У кого клетки кончились, того пропускают. */
   openShare() {
     const { board, data, times, room } = this;
     data.stage = 'share';
-    this.picker = data.order.find((id) => board.quota[id]) ?? null;
+    const next = data.order.indexOf(data.last) + 1;
+    this.picker = [...data.order.slice(next), ...data.order.slice(0, next)].find((id) => board.quota[id]) ?? null;
+    this.choosing = Boolean(this.picker);
     if (!this.picker) {
       room.nextRound(room.gameId);
       return;
     }
-    const here = room.players.get(this.picker)?.send;
-    this.show('share', here ? times.turn + times.cell * board.quota[this.picker] : times.away, () => this.closeTurn());
+    this.show('share', room.players.get(this.picker)?.send ? times.turn : times.away, () => this.take(this.picker, RANDOM(claims(board, this.picker))));
   }
 
-  /** Что игрок не успел взять, достаётся ему наугад. Потом короткая пауза, чтобы все увидели его землю. */
-  closeTurn() {
-    const { board, picker, room } = this;
-    while (board.quota[picker]) this.take(picker, RANDOM(claims(board, picker)));
-    room.after(this.times.pause, () => this.openShare());
-    room.broadcast();
-  }
-
+  /** Клетка взята: короткая пауза, чтобы все её увидели, и ход следующего. Не успел, клетка достаётся наугад. */
   take(id, key) {
-    if (!claim(this.board, id, key)) return false;
-    this.data.claimed.push(key);
+    const { board, data, room, times } = this;
+    if (!this.choosing || id !== this.picker || !claim(board, id, key)) return;
+    this.choosing = false;
+    data.claimed.push(key);
+    data.last = id;
     this.settle();
-    return true;
+    room.after(times.pause, () => this.openShare());
+    room.broadcast();
   }
 
   // ---------- война ----------
@@ -257,11 +257,8 @@ export class Campaign {
     const { room, board } = this;
     if (room.phase === 'intro' && key === 'ready') this.ready.add(p.id);
     else if (room.phase === 'share') {
-      if (p.id !== this.picker || !this.take(p.id, key)) return;
-      if (!board.quota[p.id]) {
-        this.closeTurn();
-        return;
-      }
+      this.take(p.id, key);
+      return;
     } else if (room.phase !== 'aim' || !aim(board, p.id, key)) return;
     room.broadcast();
     this.check();
@@ -273,7 +270,7 @@ export class Campaign {
     const here = board.ids.filter((id) => room.players.get(id)?.send);
     if (!here.length) return;
     if (room.phase === 'intro' && here.every((id) => this.ready.has(id))) room.nextRound(room.gameId);
-    if (room.phase === 'share' && board.quota[this.picker] && !here.includes(this.picker)) this.closeTurn();
+    if (room.phase === 'share' && this.choosing && !here.includes(this.picker)) this.take(this.picker, RANDOM(claims(board, this.picker)));
     if (room.phase === 'aim' && here.every((id) => board.aims[id] || !targets(board, id).length)) {
       this.endsAt = Math.min(this.endsAt, Date.now() + 1000);
       room.after(Math.max(0, this.endsAt - Date.now()), () => this.closeAim());
@@ -298,7 +295,7 @@ export class Campaign {
     const { room, board, data } = this;
     const shown = (id) => room.players.get(id)?.publicId ?? null;
     const { phase } = room;
-    const picking = this.plays(p.id) && (phase === 'aim' ? targets(board, p.id) : phase === 'share' && p.id === this.picker ? claims(board, p.id) : []);
+    const picking = this.plays(p.id) && (phase === 'aim' ? targets(board, p.id) : phase === 'share' && this.choosing && p.id === this.picker ? claims(board, p.id) : []);
     const raid = ([by, to]) => ({ by: shown(by), to, from: sourceOf(board, by, to) });
     return {
       cells: Object.entries(board.cells).map(([key, c]) => ({ key, ...c, owner: c.owner && shown(c.owner) })),
