@@ -1048,7 +1048,8 @@ function lobby(fresh) {
             el('div.extra',
               el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
               el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)),
-              el('div.pick', { 'data-among': '' }, t('tracksAmong'), segment('among', [2, 3, 4])))),
+              el('div.pick', { 'data-among': '' }, t('tracksAmong'), segment('among', [2, 3, 4])),
+              el('div.pick', { 'data-teams': '' }, t('teams'), segment('teams', [0, 2, 3, 4], (n) => (n ? String(n) : t('noTeams')))))),
         el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }),
             state.solo && topButton()),
         el('div.launch',
@@ -1079,6 +1080,7 @@ function lobby(fresh) {
   $('[data-higher]').hidden = state.settings.mode !== 'popular';
   $('[data-switch=duel] span').lastChild.textContent = t(isSeries() ? 'oneMiss' : `${duelName()}About`);
   $('[data-among]').hidden = state.settings.mode !== 'popular' || isHigher();
+  $('[data-teams]').hidden = state.settings.mode !== 'conquest';
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
@@ -1099,9 +1101,21 @@ function lobby(fresh) {
     }));
     return;
   }
+  const focused = document.activeElement?.dataset.team;
   $('[data-people]').replaceChildren(
-    ...state.players.map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), p.guest ? t('nArtists', { n: p.artists }) : t('tracks', { n: p.likes }))))),
+    ...byTeam(state.players).map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), p.guest ? t('nArtists', { n: p.artists }) : t('tracks', { n: p.likes }))), teamButton(p))),
     state.players.length < 8 ? el('li.empty', el('span.ava'), t('seats', { n: 8 - state.players.length })) : '');
+  if (focused) $(`[data-team="${focused}"]`)?.focus();
+}
+
+const byTeam = (players) => [...players].sort((a, b) => (a.team ?? 0) - (b.team ?? 0));
+
+/** Команда игрока в комнате. Нажатие переводит в следующую: себя может каждый, других только ведущий. */
+function teamButton(p) {
+  if (p.team === null) return null;
+  const name = t(`team${p.team}`);
+  if (!state.isHost && p.id !== state.me) return el(`span.team.c${p.team}`, name);
+  return el(`button.team.c${p.team}`, { type: 'button', 'data-team': p.id, 'aria-label': `${name}. ${t('changeTeam', { name: p.name })}`, onclick: () => send({ type: 'team', id: p.id }) }, name);
 }
 
 // Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
@@ -1345,7 +1359,7 @@ const standings = () => (state.field ? chips() : state.solo ? scoreCard() : boar
 /** «Захват»: чей это помощник. */
 function helping(p) {
   const lord = state.players.find((q) => q.id === state.field?.lords[p.id]);
-  return lord && t('helps', { name: lord.name });
+  return lord && (p.team === null || lord.team !== p.team) && t('helps', { name: lord.name }); // за свою команду воюют и так
 }
 
 /** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */
@@ -1359,7 +1373,7 @@ function board(full) {
       const { stats } = p;
       const row = el('tr',
         el('td.place', String(p.place), moveMark(stats.move)),
-        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p, helping(p)) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
+        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p, p.team !== null && t(`team${p.team}`), helping(p)) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
         el('td', duel && !full ? hearts(p, true) : `${stats.right}/${stats.total}`),
         el('td', full ? (duel ? hearts(p, true) : String(stats.best)) : el('span.times', { 'data-x': p.next }, times(p.next))),
         full && el('td', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
@@ -1732,7 +1746,8 @@ function final(fresh) {
     return;
   }
   const winners = state.players.filter((p) => p.place === 1).map((p) => p.name);
-  const title = !state.duel && !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
+  const team = state.players.find((p) => p.place === 1)?.team ?? null;
+  const title = team !== null ? t('teamWins', { names: t(`team${team}`) }) : !state.duel && !state.players.some((p) => p.score) ? t('nobodyScored') : winners.length > 1 ? t('draw', { names: winners.join(', ') }) : t('winner', { name: winners[0] });
   app.replaceChildren(bar(), el('section.final',
     el('h1', title),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),

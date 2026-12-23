@@ -9,6 +9,7 @@ const PAINT = [
   ['#dcb93f', '#f3da7c', '#b08d22', '#6f5814'], ['#a3c96b', '#c9e59a', '#769b41', '#465f24'], ['#9cc4d1', '#c8e2ea', '#6d99a8', '#3d6170'], ['#e09aa3', '#f4c4c9', '#b56d77', '#743f48'],
   ['#dd8053', '#f3ab86', '#b05a30', '#6e3318'], ['#bfaadb', '#ddd0ef', '#917ab1', '#5a4875'], ['#6fb39b', '#a3d6c4', '#478a72', '#275546'], ['#e6e0cf', '#fbf8ee', '#b9b196', '#77705a'],
 ];
+const SHADES = [0, 0.24, 0.12, 0.36]; // клетки товарищей по команде: один цвет, разный тон
 const MOSS = ['#4f6b41', '#6b8a58', '#3a5230', '#1d2a18'];
 
 const at = (key) => {
@@ -129,7 +130,7 @@ export function fieldSvg(field, players, { can, mine, label }) {
     const paint = c.p ? PAINT[c.p.color] : MOSS;
     const open = picking.has(c.key);
     return `<g class="tile${open ? ' can' : ''}${changed.has(c.key) ? ' new' : ''}" transform="translate(${f(x)} ${f(y)})" data-cell="${c.key}"${open ? ` role="button" tabindex="0" aria-label="${escape(label(c))}"` : ''}>
-      <path d="${FACE}" transform="translate(3 13)" fill="#0b1209" opacity=".35"/><path d="${FACE}" transform="translate(0 8)" fill="${paint[3]}"/><path d="${FACE}" fill="url(#fp${color(c)})"/><path d="${FACE}" fill="url(#fgrain)" opacity=".7"/>
+      <path d="${FACE}" transform="translate(3 13)" fill="#0b1209" opacity=".35"/><path d="${FACE}" transform="translate(0 8)" fill="${paint[3]}"/><path d="${FACE}" fill="url(#fp${color(c)})"/>${c.p?.shade ? `<path d="${FACE}" fill="${INK}" opacity="${SHADES[c.p.shade % SHADES.length]}"/>` : ''}<path d="${FACE}" fill="url(#fgrain)" opacity=".7"/>
       <path d="${FACE}" fill="none" stroke="url(#fedge)" stroke-width="2"/><path d="${RIM}" fill="none" stroke="url(#fpit)" stroke-width="1.600"/>${c.castle && c.owner === mine ? `<path d="${RIM}" fill="none" stroke="#fff6cf" stroke-width="4.500"/>` : ''}${open ? `<path class="glow" d="${hex(R - 5, 6)}"/>` : ''}</g>`;
   };
   const thing = (c) => {

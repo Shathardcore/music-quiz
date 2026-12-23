@@ -365,6 +365,9 @@ dialog .btn { flex: 1 1 130px; }
 .people li { display: flex; align-items: center; gap: 12px; }
 .people .who { flex: 1; font-weight: 600; min-width: 0; }
 .people small { display: block; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; font-weight: 400; color: var(--ink-soft); }
+/* Метка команды в комнате: цвет её клеток и замков */
+.team { flex: none; min-width: 84px; padding: 7px 10px; border-radius: 7px; text-align: center; font: 700 .88rem/1.1 Golos, sans-serif; color: var(--ink); box-shadow: inset 0 1px 0 #ffffff80, 0 3px 0 #1a241473; }
+button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b120966; }
 .people .empty { color: var(--ink-soft); }
 .people .empty .ava { background: #1a24141f; box-shadow: inset 0 2px 4px #1a241466; }
 

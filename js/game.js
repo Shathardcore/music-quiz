@@ -21,6 +21,8 @@ const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
 
+const TEAMS = { 2: 4, 3: 5, 4: 7 }; // число команд «Захвата» и сколько для них нужно игроков
+
 const FIELD_REVEAL = 4500; // ответ в «Захвате» виден меньше: треков много
 
 const randomInt = (n) => Math.floor(Math.random() * n);
@@ -94,7 +96,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, fieldTimes, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false, teams: 0 };
     this.phase = 'lobby';
     this.used = new Set();
     this.last = null; // «Выше или ниже»: артист, с которым сравнивают следующего
@@ -163,10 +165,11 @@ export class Room {
       if (p.send && p.send !== send) p.send({ type: 'replaced' });
     } else {
       if (this.online().length >= MAX_PLAYERS) return null;
-      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), saved: false, avatar: null, score: 0, stats: newStats(), hearts: 0, outAt: 0, lost: false, excused: 0 };
+      p = { id, publicId: Math.random().toString(36).slice(2, 10), name: name || '?', likes: new Map(), guest: false, artists: new Set(), saved: false, avatar: null, team: null, score: 0, stats: newStats(), hearts: 0, outAt: 0, lost: false, excused: 0 };
       const taken = new Set([...this.players.values()].map((q) => q.color));
       p.color = [...Array(COLORS).keys()].find((c) => !taken.has(c)) ?? 0;
       this.players.set(id, p);
+      this.toSmallest(p);
     }
     p.send = send;
     p.goneAt = 0;
@@ -242,6 +245,7 @@ export class Room {
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
         if ([2, 3, 4].includes(msg.among)) this.settings.among = msg.among;
+        if ([0, 2, 3, 4].includes(msg.teams) && msg.teams !== this.settings.teams) this.deal(msg.teams);
         if (typeof msg.higher === 'boolean') this.settings.higher = msg.higher;
         if (TWISTS.includes(msg.twist)) this.settings.twist = msg.twist;
         if (Array.isArray(msg.artists)) this.settings.artists = sanitizeArtists(msg.artists);
@@ -249,6 +253,13 @@ export class Room {
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
         break;
+      case 'team': { // ведущий переводит любого, остальные только себя
+        const q = [...this.players.values()].find((x) => x.publicId === msg.id);
+        if (!q || !(host || q === p) || this.phase !== 'lobby' || !this.settings.teams) return;
+        q.team = (q.team + 1) % this.settings.teams;
+        this.notice = null;
+        break;
+      }
       case 'start':
         if (host && ['lobby', 'final'].includes(this.phase)) this.start();
         return;
@@ -277,6 +288,31 @@ export class Room {
         return;
     }
     this.broadcast();
+  }
+
+  /** Раздаёт игроков по командам поровну. */
+  deal(teams) {
+    this.settings.teams = teams;
+    this.notice = null;
+    [...this.players.values()].forEach((p, i) => (p.team = teams ? i % teams : null));
+  }
+
+  toSmallest(p) {
+    const { teams } = this.settings;
+    const size = (n) => this.online().filter((q) => q !== p && q.team === n).length;
+    p.team = teams ? [...Array(teams).keys()].sort((a, b) => size(a) - size(b) || a - b)[0] : null;
+  }
+
+  inTeams() {
+    return this.settings.mode === 'conquest' && this.settings.teams > 0;
+  }
+
+  /** Почему команды ещё не готовы, или null. */
+  teamsProblem() {
+    const { teams } = this.settings;
+    const sizes = [...Array(teams).keys()].map((n) => this.online().filter((p) => p.team === n).length);
+    if (this.online().length < TEAMS[teams]) return { key: 'needPlayers', n: TEAMS[teams] };
+    return Math.max(...sizes) - Math.min(...sizes) > 1 ? { key: 'unevenTeams' } : null;
   }
 
   /** В «Захвате» треков в несколько раз больше, поэтому по умолчанию они короче. Потом секунды возвращаются. */
@@ -377,8 +413,14 @@ export class Room {
       this.toLobby({ key: 'needRival' });
       return;
     }
+    const problem = this.inTeams() && this.teamsProblem();
+    if (problem) {
+      this.toLobby(problem);
+      return;
+    }
     this.duel = duel;
-    this.campaign = field ? new Campaign(this, { seats: this.online().map((p) => p.id), music: this.contenders, shuffle }, this.fieldTimes) : null;
+    const teams = this.inTeams() ? Object.fromEntries(this.online().map((p) => [p.id, p.team])) : null;
+    this.campaign = field ? new Campaign(this, { seats: this.online().map((p) => p.id), music: this.contenders, shuffle, teams }, this.fieldTimes) : null;
     this.total = field ? this.campaign.data.lineup.length : duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
     this.gameId++;
     this.n = 0;
@@ -832,6 +874,8 @@ export class Room {
     const r = this.round;
     const open = this.phase === 'reveal';
     const places = this.places();
+    const inTeams = this.inTeams();
+    const mates = [...this.players.values()];
     let options = r?.options;
     let mine = r?.answers.get(p.id)?.choice ?? null;
     if (this.phase === 'play' && this.settings.mode === 'typed' && mine >= 0 && mine !== null) {
@@ -855,7 +899,9 @@ export class Room {
       players: [...this.players.values()].map((q) => ({
         id: q.publicId,
         name: q.name,
-        color: q.color,
+        color: inTeams ? q.team : q.color, // в командной игре цвет общий, клетки товарищей отличает оттенок
+        team: inTeams ? q.team : null,
+        shade: inTeams ? mates.filter((x) => x.team === q.team).indexOf(q) : 0,
         place: places.get(q.id),
         host: q.id === this.hostId,
         online: Boolean(q.send),
