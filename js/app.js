@@ -10,7 +10,7 @@ import { reverseClip } from './reverse.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { boardOf, createRecords, tableOf, TABLES, withBonus, withOldTyped } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
-import { checkSongs, parseSongs, readText } from './songlist.js';
+import { checkSongs, isReady, parseSongs, playable, readText } from './songlist.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
 
@@ -394,7 +394,7 @@ const myTracks = () => {
 
 const introduce = () => send({
   type: 'likes',
-  tracks: member() ? myTracks() : [...visitor.tracks.map((track) => ({ ...track, fan: true })), ...(visitor.list?.songs ?? [])],
+  tracks: member() ? myTracks() : [...visitor.tracks.map((track) => ({ ...track, fan: true })), ...(visitor.list ? playable(visitor.list) : [])],
   guest: !member(),
   artists: member() ? [] : visitor.artists.map((a) => a.name),
   avatar: myAvatar(),
@@ -416,34 +416,37 @@ async function refreshPhoto() {
 }
 
 // Песни из списка гостя ищутся в фоне, игру можно начинать раньше. Во время раундов поиск уступает запросы самой игре.
+const ENOUGH = 8; // с этим числом найденных песен уже можно играть, остальные проверятся по ходу
 let hunt = null;
-let shared = 0; // сколько найденных песен уже отправлено в комнату
+let shared = 0; // сколько песен уже отправлено в комнату
 let sharing;
 function follow(list) {
   if (hunt?.list === list) return;
   hunt?.stop();
   hunt = null;
-  shared = list?.songs.length ?? 0;
+  shared = list ? playable(list).length : 0;
   if (!list?.wait.length) return;
   const music = createMusic();
-  hunt = checkSongs(list, { find: music.findSong, pause: () => (link && state?.phase !== 'lobby' ? 1500 : 250), changed: () => {
+  hunt = checkSongs(list, { find: music.findSong, gap: () => (link && state?.phase !== 'lobby' ? 500 : 140), changed: () => {
     for (const node of app.querySelectorAll('[data-songs]')) node.textContent = songsText(list);
     if (visitor?.list !== list) return; // список ещё не выбран кнопкой «Готово»
-    if (list.songs.length % 10 === 0 || !list.wait.length) store.set('guest', visitor);
+    if (list.wait.length % 20 === 0) store.set('guest', visitor);
     shareSongs();
   } });
 }
-const songsText = (list) => t(list.wait.length ? 'songsFinding' : 'songsFound', { n: list.total, m: list.songs.length });
-/** В комнату новые песни уходят пачками и только между играми. */
+const songsText = (list) => t(!list.wait.length ? 'songsFound' : isReady(list, ENOUGH) ? 'songsChecking' : 'songsFinding', { n: list.total, m: list.wait.length ? list.total - list.wait.length : list.songs.length });
+/** Комната получает весь список сразу, а после проверки ещё раз, уже без ненайденных. Только между играми. */
 function shareSongs() {
   const list = visitor?.list;
-  if (sharing || !link || state?.phase !== 'lobby' || !list || list.songs.length === shared) return;
+  if (sharing || !link || state?.phase !== 'lobby' || !list || playable(list).length === shared) return;
+  const known = playable(list).length > list.songs.length;
+  if (list.wait.length && known && shared > list.songs.length) return; // весь список уже там, осталось убрать ненайденные
   sharing = setTimeout(() => {
     sharing = null;
     if (!link || state?.phase !== 'lobby' || visitor?.list !== list) return;
-    shared = list.songs.length;
+    shared = playable(list).length;
     introduce();
-  }, 3000);
+  }, 1000);
 }
 
 /** Раньше у треков сохранялся только первый исполнитель. Такой список один раз собираем заново. */
@@ -723,7 +726,6 @@ const LIST_SITES = [
   { name: 'zvuk', url: () => `https://ymusicexport.com/${getLang() === 'en' ? 'en' : 'ru'}`, hint: 'copyHint' },
   { name: 'appleMusic', url: () => 'https://www.tunemymusic.com/transfer', hint: 'fileHint' },
 ];
-const ENOUGH = 8; // с этим числом найденных песен уже можно играть, остальные найдутся по ходу
 
 const guestDraft = () => ({ artists: visitor?.artists ?? [], list: visitor?.list ?? null, tab: 'artists', text: '', hint: 'songsHint' });
 
@@ -811,7 +813,7 @@ function guestScreen(draft = guestDraft()) {
       fail('tracksFailed');
       return;
     }
-    while (!artists.length && list.wait.length && list.songs.length < ENOUGH && done.isConnected) await new Promise((r) => setTimeout(r, 200));
+    while (!artists.length && !isReady(list, ENOUGH) && done.isConnected) await new Promise((r) => setTimeout(r, 200));
     if (!done.isConnected) return; // нажали «Назад»
     if (!artists.length && !list.songs.length) {
       fail('songsNotFound');

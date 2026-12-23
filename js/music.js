@@ -205,10 +205,10 @@ export function createMusic() {
     for (const q of queries) {
       const { data = [] } = await deezer(`/search?limit=25&q=${encodeURIComponent(q)}`);
       for (const [x, y] of tries) {
-        for (const [artist, title] of [[x, y], [y, x]]) {
+        for (const [artist, title, turned] of [[x, y, false], [y, x, true]]) {
           const hits = data.filter((d) => sameArtist(d.artist.name, artist) && sameTitle(d.title, title));
           const hit = hits.find((d) => d.preview) ?? hits[0];
-          if (hit) return { title: cleanTitle(hit.title), artist: hit.artist.name, artists: /[,;&]/.test(artist) && norm(artist) !== norm(hit.artist.name) ? artist.replace(/\s*[;&]\s*/g, ', ') : hit.artist.name };
+          if (hit) return { turned, title: cleanTitle(hit.title), artist: hit.artist.name, artists: /[,;&]/.test(artist) && norm(artist) !== norm(hit.artist.name) ? artist.replace(/\s*[;&]\s*/g, ', ') : hit.artist.name };
         }
       }
     }

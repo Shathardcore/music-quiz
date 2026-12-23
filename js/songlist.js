@@ -127,31 +127,89 @@ export function readText(buffer) {
   }
 }
 
+/** Кто в этом списке стоит первым: 0 исполнитель, 1 название, null пока не ясно. votes считает checkSongs. */
+function order({ votes: [a, b] = [0, 0] }) {
+  if (Math.max(a, b) < 3 || Math.max(a, b) < (a + b) * 0.8) return null;
+  return a > b ? 0 : 1;
+}
+
+/** Песни для игры: найденные и те, до которых проверка ещё не дошла. Непроверенные игра найдёт сама, когда до них дойдёт черёд. */
+export function playable(list) {
+  const turned = order(list);
+  if (turned === null) return list.songs;
+  return [...list.wait.map((pairs) => {
+    const [x, y] = turned ? pairs[1] ?? pairs[0] : pairs[0];
+    const [artist, title] = turned ? [y, x] : [x, y];
+    return { title, artist: artist.split(/\s*(?:,|;|\bfeat\b|\bft\b)/i)[0].trim() || artist, artists: artist };
+  }), ...list.songs];
+}
+export const isReady = (list, enough) => !list.wait.length || list.songs.length >= enough;
+
 /**
- * Ищет песни по одной с паузами: Deezer разрешает 50 запросов за 5 секунд, и они нужны самой игре.
- * list: {total, wait: ненайденные ещё песни, songs: найденные}. Список можно сохранить и продолжить с того же места.
+ * Проверяет песни, до десяти сразу. Deezer разрешает 50 запросов за 5 секунд, и часть из них нужна самой игре: gap это пауза между песнями.
+ * list: {total, wait: ещё не проверенные, songs: найденные, votes}. Список можно сохранить и продолжить с того же места.
  */
-export function checkSongs(list, { find, changed, pause = () => 250, retry = 6000 }) {
+export function checkSongs(list, { find, changed, gap = () => 140, retry = 6000 }) {
+  const busy = new Set();
   let stopped = false;
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const run = async () => {
-    let failures = 0;
-    while (list.wait.length && !stopped) {
-      const pairs = list.wait[0];
-      let song;
-      try {
-        song = await find(pairs);
-        failures = 0;
-      } catch { // нет сети или превышен лимит: та же песня позже
-        await sleep(retry * Math.min(++failures, 5));
-        continue;
-      }
-      if (stopped) return;
-      list.wait.shift();
-      if (song) list.songs.push(song);
-      changed(list);
-      if (list.wait.length) await sleep(pause());
+  let failures = 0;
+  let last = 0;
+  let timer;
+  let finish;
+  const done = new Promise((resolve) => (finish = resolve));
+  list.votes ??= [0, 0];
+
+  async function check(pairs) {
+    busy.add(pairs);
+    let song;
+    try {
+      song = await find(pairs);
+      failures = 0;
+    } catch { // нет сети или превышен лимит: та же песня позже
+      busy.delete(pairs);
+      if (Date.now() >= last) failures++;
+      last = Date.now() + retry * Math.min(failures, 5);
+      plan();
+      return;
     }
+    busy.delete(pairs);
+    if (stopped) return;
+    list.wait.splice(list.wait.indexOf(pairs), 1);
+    if (song) {
+      const { turned, ...track } = song;
+      list.votes[turned ? 1 : 0]++;
+      list.songs.push(track);
+    }
+    changed(list);
+    pump();
+  }
+  /** В свёрнутой вкладке таймер срабатывает раз в секунду, поэтому за один раз начинаем всё, что накопилось. */
+  function pump() {
+    if (stopped || !list.wait.length) {
+      finish();
+      return;
+    }
+    const pace = gap();
+    last = Math.max(last, Date.now() - pace * 8);
+    for (const pairs of list.wait.filter((p) => !busy.has(p)).slice(0, 10 - busy.size)) {
+      if (last + pace > Date.now()) break;
+      last += pace;
+      check(pairs);
+    }
+    plan();
+  }
+  function plan() {
+    clearTimeout(timer);
+    if (!stopped && list.wait.length) timer = setTimeout(pump, Math.max(last + gap() - Date.now(), 20));
+  }
+  pump();
+  return {
+    list,
+    done,
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      finish();
+    },
   };
-  return { list, done: run(), stop: () => (stopped = true) };
 }

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { CAT_COUNT } from '../js/cats.js';
-import { checkSongs, parseSongs, readText } from '../js/songlist.js';
+import { checkSongs, parseSongs, playable, readText } from '../js/songlist.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { boardOf, boardsOf, createRecords, tableOf, unsent, withOldTyped } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
@@ -964,8 +964,15 @@ test('проверка списка: пропускает ненайденное
     if (++calls === 2) throw new Error('Quota limit exceeded');
     return artist === 'C' ? null : { title, artist };
   };
-  await checkSongs(list, { find, changed() {}, pause: () => 0, retry: 1 }).done;
-  assert.deepEqual([list.wait.length, list.songs.map((s) => s.artist), calls], [0, ['A', 'E'], 4]);
+  await checkSongs(list, { find, changed() {}, gap: () => 0, retry: 1 }).done;
+  assert.deepEqual([list.wait.length, list.songs.map((s) => s.artist).sort(), calls], [0, ['A', 'E'], 4]);
+});
+
+test('играть можно всем списком сразу, как только понятно, кто в нём первый', () => {
+  const wait = parseSongs('Кукушка - Кино\nExpectations - Olivia Rodrigo, Chappell Roan');
+  assert.deepEqual(playable({ wait, songs: [], votes: [1, 1] }), []);
+  assert.deepEqual(playable({ wait, songs: [{ title: 'x', artist: 'y' }], votes: [0, 5] }), [
+    { title: 'Кукушка', artist: 'Кино', artists: 'Кино' }, { title: 'Expectations', artist: 'Olivia Rodrigo', artists: 'Olivia Rodrigo, Chappell Roan' }, { title: 'x', artist: 'y' }]);
 });
 
 test('песни из списка гостя считаются его лайками, а треки любимых артистов нет', async (t) => {
