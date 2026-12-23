@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
-import { createRecords, unsent } from '../js/records.js';
+import { boardsOf, createRecords, unsent } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { toTracks } from '../js/spotify.js';
 import { isReturn, toTracks as fromYoutube } from '../js/youtube.js';
@@ -601,10 +601,13 @@ test('после выхода ведущего уход гостей не воз
 test('в общую таблицу уходят только новые рекорды, а после смены имени все', () => {
   const best = { 'liked:10:20': 500, 'typed-hard:10:20': 9, 'similar-hard:endless:30': 700, 'liked:5:10': 0 };
   const sent = { name: 'Аня', avatar: 1, best: { 'liked:10:20': 500 } };
-  assert.deepEqual(unsent(best, sent, 'Аня', 1), [['similar-hard:endless:30', 700]]);
-  assert.equal(unsent(best, sent, 'Оля', 1).length, 2);
-  assert.equal(unsent(best, null, 'Аня', 1).length, 2);
-  assert.deepEqual(unsent(null, null, 'Аня', 1), []);
+  assert.deepEqual(unsent(best, sent, { name: 'Аня', avatar: 1, photo: null }), [['similar-hard:endless:30', 700]]);
+  assert.equal(unsent(best, sent, { name: 'Оля', avatar: 1 }).length, 2);
+  assert.equal(unsent(best, null, { name: 'Аня', avatar: 1, photo: null }).length, 2);
+  assert.equal(unsent(best, sent, { name: 'Аня', avatar: 1, photo: 'https://i.scdn.co/image/ab' }).length, 2);
+  assert.equal(boardsOf('typed', false).length, 12);
+  assert.equal(boardsOf('liked', true).length, 6);
+  assert.deepEqual(unsent(null, null, { name: 'Аня', avatar: 1, photo: null }), []);
 });
 
 test('без согласия рекорды не отправляются, удаление забывает ключ', async (t) => {
@@ -615,16 +618,16 @@ test('без согласия рекорды не отправляются, уд
   });
   const data = { records2: { 'liked:10:20': 500, 'liked:endless:20': 900 }, recordRounds: { 'liked:endless:20': 12 } };
   const online = createRecords({ get: (k) => data[k] ?? null, set: (k, v) => (data[k] = v) });
-  await online.sync('Аня', 1);
+  await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 0);
-  await online.join('Аня', 1);
-  await online.sync('Аня', 1);
+  await online.join({ name: 'Аня', avatar: 1, photo: null });
+  await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 1);
   const [, body] = calls[0];
   assert.match(body.key, /^[0-9a-f]{32}$/);
   assert.deepEqual(body.records, [{ board: 'liked:10:20', score: 500 }, { board: 'liked:endless:20', score: 900, rounds: 12 }]);
   await online.forget();
   assert.equal(online.joined(), false);
-  await online.sync('Аня', 1);
+  await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 2);
 });

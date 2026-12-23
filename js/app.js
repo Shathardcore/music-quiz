@@ -6,7 +6,7 @@ import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
-import { createRecords, isBoard } from './records.js';
+import { createRecords } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
@@ -291,6 +291,7 @@ async function refreshPhoto() {
   if (fresh === photo || !likes) return;
   photo = fresh;
   store.set('photo', photo);
+  syncRecords().catch((e) => console.warn(e)); // адрес фото в таблице не должен устареть
   if (link) introduce();
   else {
     app.querySelector('[data-me]')?.replaceWith(meButton());
@@ -732,6 +733,7 @@ function home() {
       for (const key of ['likes', 'extra', 'guest', 'photo']) localStorage.removeItem(key);
       forgetSession();
     } catch { /* приватный режим */ }
+    syncRecords().catch((e) => console.warn(e)); // вместо фото в таблице снова котёнок
     home();
   };
   const leaveYoutube = () => {
@@ -744,7 +746,7 @@ function home() {
   const amount = (...lists) => t('tracks', { n: lists.flat().length });
   intro([
     seat && el('button.btn.back', { type: 'button', onclick: () => comeBack(seat) }, t(seat.role === 'solo' ? 'backToGame' : 'backToRoom', seat)),
-    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow])], [
+    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow], topButton())], [
     el('div.musicbox',
       visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
@@ -922,6 +924,7 @@ const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
 function saveRecord() {
   const { mode } = state.settings;
   const [{ score }] = state.players;
+  store.set('lastBoard', recordKey(mode)); // с неё откроется таблица на главной
   if (score <= record(mode)) return;
   store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
   store.set('recordRounds', { ...store.get('recordRounds'), [recordKey(mode)]: state.n });
@@ -931,43 +934,79 @@ function saveRecord() {
 
 const online = createRecords(store);
 const myName = () => store.get('name') || t('player');
-const syncRecords = () => online.sync(myName(), myCat());
-/** 'liked-hard:10:20' словами. */
-function boardName(board) {
-  const [mode, rounds, time] = board.split(':');
-  const [id, hard] = mode.split('-');
-  return [t(id), hard && t('hard').toLowerCase(), rounds === 'endless' ? t('endless').toLowerCase() : t('nRounds', { n: Number(rounds) }), seconds(time * 1000, 0)].filter(Boolean).join(', ');
-}
+/** Фото из Spotify видно всем, только если игрок сам выбрал его для таблицы. */
+const canShowPhoto = () => /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(photo ?? '');
+const myCard = () => ({ name: myName(), avatar: myCat() ?? 0, photo: store.get('recordsFace') === 'photo' && canShowPhoto() ? photo : null });
+const syncRecords = () => online.sync(myCard());
+const isEndless = (board) => board.split(':')[1] === 'endless';
+const modeOf = (board) => board.split(/[-:]/)[0];
 const topButton = () => el('button.btn.quiet.small', { type: 'button', 'data-top': '', onclick: topDialog }, t('topTable'));
 
-/** Таблица для выбранного режима и настроек, в списке остальные, где уже есть рекорды. Без согласия игрок только смотрит. */
+/** Таблица на каждый режим, бесконечная игра отдельно. Число раундов, хард и секунды её не делят, они подписаны под именем. */
 function topDialog() {
-  const current = recordKey(state.settings.mode);
-  const pick = el('select', { 'aria-label': t('mode'), onchange: () => load() });
-  const options = (boards) => {
-    const chosen = pick.value || current;
-    pick.replaceChildren(...[...new Set([current, ...boards])].map((id) => el('option', { value: id }, boardName(id))));
-    pick.value = chosen;
-  };
-  options([]);
+  const start = state ? recordKey(state.settings.mode) : store.get('lastBoard') ?? 'liked:10:20';
+  let mode = modeOf(start);
+  let endless = isEndless(start);
+  let looking = true; // пока игрок сам не выбрал, пустую таблицу меняем на самую заполненную
   let asked = 0;
+  const tabs = (names, current, choose) => el('div.seg', { role: 'group' }, Object.entries(names).map(([id, text]) => el('button', { type: 'button', 'data-top-id': id, 'aria-pressed': String(id === current()), onclick: () => {
+    looking = false;
+    choose(id);
+    load();
+  } }, text)));
+  const modes = tabs(Object.fromEntries(SOLO_MODES.map((id) => [id, t(id)])), () => mode, (id) => (mode = id));
+  const kinds = tabs({ rounds: t('rounds'), endless: t('endless') }, () => (endless ? 'endless' : 'rounds'), (id) => (endless = id === 'endless'));
   const list = el('div.toplist', { 'aria-live': 'polite' });
+  const own = el('ol.people.own');
   const foot = el('div.topfoot');
   const box = el('dialog.panel.top10', { 'aria-labelledby': 'toptitle', onclose: () => box.remove() },
     el('div.tophead', el('h2', { id: 'toptitle' }, t('topTable')), el('button.btn.quiet.small', { type: 'button', autofocus: true, onclick: () => box.close() }, t('close'))),
-    pick, list, foot);
-  const row = (r) => el(r.me ? 'li.mine' : 'li', el('span.place', String(r.place)), avatar({ name: r.name, color: r.place % 8, avatar: r.avatar }), el('span.who', el('span.nick', { title: r.name }, r.name)), el('b.points', String(r.score)));
+    el('div.topkeys', modes, kinds), list, own, foot);
+  const row = (r) => {
+    const [kind, rounds, time] = r.board.split(':');
+    return el(r.me ? 'li.mine' : 'li', el('span.place', String(r.place)), avatar({ name: r.name, color: r.place % 8, avatar: r.photo ?? r.avatar, spare: r.avatar }),
+      el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [kind.endsWith('-hard') && t('hard').toLowerCase(), rounds !== 'endless' && t('nRounds', { n: Number(rounds) }), seconds(time * 1000, 0)].filter(Boolean).join(', '))), el('b.points', String(r.score)));
+  };
 
+  /** counts: сколько рекордов в каждой паре «режим и длина». Пустые клавиши приглушены. */
+  function drawTabs(counts = null) {
+    for (const b of modes.children) {
+      const id = b.dataset.topId;
+      b.setAttribute('aria-pressed', String(id === mode));
+      if (counts) b.classList.toggle('blank', !counts.some((c) => c.mode === id));
+    }
+    for (const b of kinds.children) {
+      const long = b.dataset.topId === 'endless';
+      b.setAttribute('aria-pressed', String(long === endless));
+      if (counts) b.classList.toggle('blank', !counts.some((c) => c.mode === mode && c.endless === long));
+    }
+  }
   async function load(before) {
     const n = ++asked;
+    drawTabs();
     list.replaceChildren(el('p', t('loadingTop')));
+    own.replaceChildren();
     try {
       await (before ? before() : syncRecords());
-      const { rows, me: mine, boards = [] } = await online.top(pick.value);
+      const { rows, me: mine, boards } = await online.top(mode, endless);
       if (n !== asked) return; // уже выбрали другую таблицу
-      options(boards.map(([id]) => id).filter(isBoard));
-      list.replaceChildren(!rows.length ? el('p', t('topEmpty'))
-        : el('ol.people', rows.map(row), mine && !rows.some((r) => r.me) && row({ ...mine, me: true })));
+      const counts = [];
+      for (const [board, players] of boards) {
+        const known = counts.find((c) => c.mode === modeOf(board) && c.endless === isEndless(board));
+        if (known) known.players += players;
+        else counts.push({ mode: modeOf(board), endless: isEndless(board), players });
+      }
+      if (looking && !rows.length && counts.length) {
+        looking = false;
+        ({ mode, endless } = counts.reduce((a, b) => (b.players > a.players ? b : a)));
+        load();
+        return;
+      }
+      looking = false;
+      drawTabs(counts);
+      list.replaceChildren(rows.length ? el('ol.people', rows.map(row)) : el('p', t('topEmpty')));
+      if (mine && !rows.some((r) => r.me)) own.replaceChildren(row({ ...mine, me: true }));
+      list.querySelector('.mine')?.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       console.warn(e);
       if (n !== asked) return;
@@ -975,9 +1014,26 @@ function topDialog() {
     }
     drawFoot();
   }
+
+  /** Фото или котёнок. До участия это только выбор, после него сразу меняет строки в таблице. */
+  function faces() {
+    const pick = (face, picture) => el('button', { type: 'button', 'aria-label': t(face === 'photo' ? 'showPhoto' : 'showCat'), 'aria-pressed': String((store.get('recordsFace') === 'photo') === (face === 'photo')), onclick: () => {
+      store.set('recordsFace', face);
+      if (online.joined()) load();
+      else drawFoot();
+    } }, avatar({ name: '', color: 0, avatar: picture }));
+    return el('div.faces', { role: 'group' }, pick('photo', photo), pick('cat', myCat() ?? 0));
+  }
   function drawFoot() {
-    if (online.joined()) foot.replaceChildren(el('button.btn.quiet.small', { type: 'button', onclick: () => load(() => online.forget()) }, t('leaveTop')));
-    else foot.replaceChildren(el('p', t('topConsent')), el('button.btn', { type: 'button', onclick: () => load(() => online.join(myName(), myCat())) }, t('joinTop')));
+    const joined = online.joined();
+    if (!joined && canShowPhoto() && !store.get('recordsFace')) store.set('recordsFace', 'photo');
+    const withPhoto = Boolean(myCard().photo);
+    foot.replaceChildren(
+      el('p', t(withPhoto ? 'topConsentPhoto' : 'topConsent')),
+      el('div.topacts', joined
+        ? el('button.btn.quiet.small', { type: 'button', onclick: () => load(() => online.forget()) }, t('leaveTop'))
+        : el('button.btn.small', { type: 'button', onclick: () => load(() => online.join(myCard())) }, t('joinTop')),
+      canShowPhoto() && faces()));
   }
   drawFoot();
   document.body.append(box);
@@ -988,9 +1044,10 @@ function topDialog() {
 /** После игры: место игрока рядом с кнопкой таблицы. */
 function topLine() {
   const place = el('span');
-  const key = recordKey(state.settings.mode);
+  const { mode } = state.settings;
+  const endless = isDuel();
   if (online.joined()) {
-    syncRecords().then(() => online.top(key)).then(({ me: mine, total }) => {
+    syncRecords().then(() => online.top(mode, endless)).then(({ me: mine, total }) => {
       if (mine) place.textContent = t('topPlace', { place: mine.place, total });
     }).catch((e) => console.warn(e)); // рекорд уйдёт в следующий раз
   }
@@ -1005,9 +1062,10 @@ function nameLines(p, ...details) {
 
 function avatar(p) {
   const face = el(`span.ava.c${p.color}`, { 'aria-hidden': 'true' });
+  const cat = (n) => (face.innerHTML = catSvg(n));
   const letter = () => face.replaceChildren([...p.name][0]?.toUpperCase() ?? '?');
-  if (typeof p.avatar === 'number') face.innerHTML = catSvg(p.avatar);
-  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', referrerpolicy: 'no-referrer', onerror: letter }));
+  if (typeof p.avatar === 'number') cat(p.avatar);
+  else if (p.avatar) face.append(el('img', { src: p.avatar, alt: '', referrerpolicy: 'no-referrer', onerror: () => (typeof p.spare === 'number' ? cat(p.spare) : letter()) }));
   else letter();
   return face;
 }

@@ -1,9 +1,12 @@
 // Общая таблица рекордов. Сервер один на Guezus и Gamezus, его код в репозитории gamezus, папка worker.
-// Туда уходят только имя, номер котёнка и очки: ни музыки, ни фото и имён из Spotify и YouTube.
+// Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
 
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
 const BOARD = /^(typed|(liked|similar|notes)(-hard)?):(5|10|15|20|endless):(10|20|30)$/;
-export const isBoard = (board) => BOARD.test(board);
+const isBoard = (board) => BOARD.test(board);
+/** Все таблицы режима: с хардом и без, с любым числом раундов и секунд. Сервер сливает их в одну. */
+export const boardsOf = (mode, endless) => [mode, `${mode}-hard`].flatMap((name) => (endless ? ['endless'] : [5, 10, 15, 20])
+  .flatMap((rounds) => [10, 20, 30].map((time) => `${name}:${rounds}:${time}`))).filter(isBoard);
 
 async function call(path, body) {
   const res = await fetch(URL + path, {
@@ -16,9 +19,9 @@ async function call(path, body) {
   return res.json();
 }
 
-/** Какие рекорды ещё не в таблице. sent: что и под каким именем отправлено в прошлый раз. */
-export function unsent(best, sent, name, avatar) {
-  const renamed = sent?.name !== name || sent?.avatar !== avatar;
+/** Какие рекорды ещё не в таблице. sent: что и с какой карточкой {name, avatar, photo} отправлено в прошлый раз. */
+export function unsent(best, sent, card) {
+  const renamed = ['name', 'avatar', 'photo'].some((k) => (sent?.[k] ?? null) !== (card[k] ?? null));
   return Object.entries(best ?? {}).filter(([board, score]) => isBoard(board) && score > 0 && (renamed || sent.best[board] !== score));
 }
 
@@ -28,15 +31,15 @@ export function createRecords(store) {
 
   let queue = Promise.resolve();
   /** Отправляет новые рекорды. Неотправленные уйдут в следующий раз. */
-  function sync(name, avatar) {
+  function sync(card) {
     const run = async () => {
       if (!joined()) return;
       const best = store.get('records2');
-      const list = unsent(best, store.get('recordsSent'), name, avatar);
+      const list = unsent(best, store.get('recordsSent'), card);
       if (!list.length) return;
       const rounds = store.get('recordRounds') ?? {};
-      await call('save', { key: store.get('recordsKey'), name, avatar, records: list.map(([board, score]) => ({ board, score, rounds: rounds[board] })) });
-      store.set('recordsSent', { name, avatar, best });
+      await call('save', { key: store.get('recordsKey'), ...card, records: list.map(([board, score]) => ({ board, score, rounds: rounds[board] })) });
+      store.set('recordsSent', { ...card, best });
     };
     return (queue = queue.catch(() => {}).then(run));
   }
@@ -44,9 +47,9 @@ export function createRecords(store) {
   return {
     joined,
     sync,
-    join(name, avatar) {
+    join(card) {
       if (!joined()) store.set('recordsKey', [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
-      return sync(name, avatar);
+      return sync(card);
     },
     async forget() {
       await queue.catch(() => {});
@@ -54,6 +57,7 @@ export function createRecords(store) {
       store.set('recordsKey', null);
       store.set('recordsSent', null);
     },
-    top: (board) => call('top', { board, key: store.get('recordsKey') ?? undefined }),
+    /** Лучшие в режиме, у игрока одна строка. boards в ответе: [[таблица, игроков]] по всей игре. */
+    top: (mode, endless) => call('top', { boards: boardsOf(mode, endless), key: store.get('recordsKey') ?? undefined }),
   };
 }
