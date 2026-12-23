@@ -32,6 +32,17 @@ for (let n = 2; n <= 8; n++) {
   });
 }
 
+test('вдвоём во втором разделе разница в одну клетку', () => {
+  const b = createBoard(ids(2));
+  for (b.turn = 1; b.turn <= 2; b.turn++) {
+    shareOut(b, ids(2), {});
+    if (b.turn === 1) while (!shared(b)) for (const id of ids(2)) if (claims(b, id).length) claim(b, id, claims(b, id)[0]);
+  }
+  b.turn = 2;
+  shareOut(b, ids(2), { a: 2, b: 0 });
+  assert.deepEqual(b.quota, { a: 4, b: 3 });
+});
+
 test('нападать можно только на соседей, вдвоём только на замок', () => {
   const b = divided(4);
   for (const id of ids(4)) assert.ok(targets(b, id).every((k) => b.cells[k].owner !== id));
