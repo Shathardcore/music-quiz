@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
-import { boardsOf, createRecords, unsent } from '../js/records.js';
+import { boardOf, boardsOf, createRecords, tableOf, unsent, withOldTyped } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { backwards, toWav } from '../js/reverse.js';
 import { toTracks } from '../js/spotify.js';
@@ -56,15 +56,15 @@ const answerWith = (choice) => (m, c) => {
   if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
 };
 
-for (const [mode, hard] of ['liked', 'similar', 'notes'].flatMap((m) => [[m, false], [m, true]])) {
-  test(`игра целиком, режим ${mode}${hard ? ', хард' : ''}`, async (t) => {
+for (const mode of ['liked', 'similar', 'notes']) {
+  test(`игра целиком, режим ${mode}`, async (t) => {
     const { client } = await setup(t);
     const a = await client('anna', '', answerWith(0));
     const b = await client('boris', a.last.code, answerWith(1));
     a.send({ type: 'likes', tracks: tracks('A', 50) });
     b.send({ type: 'likes', tracks: tracks('B', 3) });
-    a.send({ type: 'settings', mode, hard, rounds: 5 });
-    b.send({ type: 'settings', mode: 'liked', hard: !hard, rounds: 20 }); // не ведущий, не должно сработать
+    a.send({ type: 'settings', mode, rounds: 5 });
+    b.send({ type: 'settings', mode: 'liked', typed: true, rounds: 20 }); // не ведущий, не должно сработать
     await a.until((m) => m.players.every((p) => p.likes) && m.settings.rounds === 5);
     a.send({ type: 'start' });
     const end = await a.until((m) => m.phase === 'final');
@@ -75,11 +75,9 @@ for (const [mode, hard] of ['liked', 'similar', 'notes'].flatMap((m) => [[m, fal
       const { options, correct, answer, origin } = m.round;
       assert.equal(new Set(options.map((o) => o.title)).size, 4);
       assert.equal(options[correct[0]].title, answer.title);
-      assert.equal(m.settings.hard, hard);
-      if (hard) {
-        assert.equal(new Set(options.map((o) => o.artist)).size, 1);
-        assert.ok(!options.some((o) => o.title.includes('medley')));
-      }
+      assert.equal(m.settings.typed, false);
+      assert.equal(new Set(options.map((o) => o.artist)).size, 1);
+      assert.ok(!options.some((o) => o.title.includes('medley')));
       assert.equal(origin.names.length, 1);
       assert.equal(/^[AB] song/.test(answer.title), mode !== 'similar');
     }
@@ -352,7 +350,7 @@ test('режим «По памяти»: ответ из списка, чужие
   const b = await client('boris', '', play((m, list) => (right(m, list) + 1 + m.round.misses.length) % list.length));
   const v = await client('vera', '', play(() => -1));
   a.send({ type: 'likes', tracks: tracks('A', 12) });
-  a.send({ type: 'settings', mode: 'typed', hard: true, rounds: 5 });
+  a.send({ type: 'settings', typed: true, rounds: 5 });
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
   assert.equal(lists.vera.length, 12);
@@ -369,6 +367,31 @@ test('режим «По памяти»: ответ из списка, чужие
   }
   const late = await client('gleb');
   await late.until(() => late.all.some((m) => m.type === 'catalog'));
+});
+
+test('таблицы рекордов: одна на режим, прежние рекорды с простыми вариантами не в счёт', () => {
+  const party = { mode: 'liked', typed: false, rounds: 10, seconds: 20 };
+  assert.deepEqual([party, { ...party, typed: true }, { ...party, rounds: 'endless' }, { ...party, rounds: 5 }, { ...party, seconds: 30 }].map((p) => tableOf(boardOf(p))), ['liked', 'liked', 'endless', null, null]);
+  assert.deepEqual(['liked:10:20', 'typed:10:20', 'cover:10:20', 'higher:endless:20'].map(tableOf), [null, 'liked', 'cover', 'higher']);
+  assert.deepEqual(boardsOf('liked'), ['typed:10:20', 'liked-hard:10:20', 'liked-typed:10:20']);
+  assert.deepEqual(withOldTyped({ 'typed:10:20': 100 }), { 'typed:10:20': 100, 'liked-typed:10:20': 120 });
+  assert.equal(withOldTyped({ 'typed:10:20': 100, 'liked-typed:10:20': 120 }), null);
+});
+
+test('«По памяти» в «Похожих»: загаданный трек есть в подсказках, хотя его нет в лайках', async (t) => {
+  const { client } = await setup(t);
+  let list = [];
+  const a = await client('anna', '', (m, c) => {
+    if (m.type === 'catalog') list = [...list.slice(0, m.from), ...m.tracks];
+    if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice: -1 });
+  });
+  a.send({ type: 'likes', tracks: tracks('A', 12) });
+  a.send({ type: 'settings', mode: 'similar', typed: true, rounds: 5 });
+  a.send({ type: 'start' });
+  const m = await a.until((s) => s.phase === 'reveal');
+  assert.ok(list.length > 12);
+  assert.ok(list.some((o) => o.title === m.round.answer.title && o.artist === m.round.answer.artist));
+  assert.equal(new Set(list.map((o) => `${o.title}|${o.artist}`)).size, list.length);
 });
 
 /** Дуэль, где каждый отвечает по плану: '+' верно, '-' мимо, '.' молчит. */
@@ -446,7 +469,7 @@ test('«По памяти»: три попытки, повтор не счита
     if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice: wrong(m, m.round.misses.length + 1) });
   });
   a.send({ type: 'likes', tracks: tracks('A', 12) });
-  a.send({ type: 'settings', mode: 'typed', rounds: 5 });
+  a.send({ type: 'settings', typed: true, rounds: 5 });
   a.send({ type: 'start' });
   const start = await a.until((m) => m.phase === 'play');
   assert.deepEqual([start.round.misses, start.round.triesLeft], [[], 3]);
@@ -472,7 +495,7 @@ test('«По памяти»: после промаха видно, какие и
   const a = await client('anna', '', (m) => { if (m.type === 'catalog') list = m.tracks; });
   const songs = [['One', 'Eminem', 'Eminem, Dido'], ['Two', 'Drake', 'Drake, EMINEM'], ['Three', 'Queen', null], ['Four', 'Dido', 'Dido']];
   a.send({ type: 'likes', tracks: songs.map(([title, artist, artists]) => ({ title, artist, artists })) });
-  a.send({ type: 'settings', mode: 'typed', rounds: 5 });
+  a.send({ type: 'settings', typed: true, rounds: 5 });
   a.send({ type: 'start' });
   const m = await a.until((s) => s.phase === 'play');
   const answer = list.find((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`)).title;
@@ -600,14 +623,12 @@ test('после выхода ведущего уход гостей не воз
 });
 
 test('в общую таблицу уходят только новые рекорды, а после смены имени все', () => {
-  const best = { 'liked:10:20': 500, 'typed-hard:10:20': 9, 'similar-hard:endless:30': 700, 'liked:5:10': 0 };
-  const sent = { name: 'Аня', avatar: 1, best: { 'liked:10:20': 500 } };
-  assert.deepEqual(unsent(best, sent, { name: 'Аня', avatar: 1, photo: null }), [['similar-hard:endless:30', 700]]);
+  const best = { 'liked-hard:10:20': 500, 'liked:10:20': 900, 'typed-hard:10:20': 9, 'similar-typed:endless:20': 700, 'liked-hard:5:10': 40, 'liked-hard:10:30': 90 };
+  const sent = { name: 'Аня', avatar: 1, best: { 'liked-hard:10:20': 500 } };
+  assert.deepEqual(unsent(best, sent, { name: 'Аня', avatar: 1, photo: null }), [['similar-typed:endless:20', 700]]);
   assert.equal(unsent(best, sent, { name: 'Оля', avatar: 1 }).length, 2);
   assert.equal(unsent(best, null, { name: 'Аня', avatar: 1, photo: null }).length, 2);
   assert.equal(unsent(best, sent, { name: 'Аня', avatar: 1, photo: 'https://i.scdn.co/image/ab' }).length, 2);
-  assert.equal(boardsOf('typed', false).length, 12);
-  assert.equal(boardsOf('liked', true).length, 6);
   assert.deepEqual(unsent(null, null, { name: 'Аня', avatar: 1, photo: null }), []);
 });
 
@@ -617,7 +638,7 @@ test('без согласия рекорды не отправляются, уд
     calls.push([url.split('/').at(-1), JSON.parse(body)]);
     return { ok: true, json: async () => ({ ok: true }) };
   });
-  const data = { records2: { 'liked:10:20': 500, 'liked:endless:20': 900 }, recordRounds: { 'liked:endless:20': 12 } };
+  const data = { records2: { 'liked-hard:10:20': 500, 'liked-hard:endless:20': 900 }, recordRounds: { 'liked-hard:endless:20': 12 } };
   const online = createRecords({ get: (k) => data[k] ?? null, set: (k, v) => (data[k] = v) });
   await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 0);
@@ -626,7 +647,7 @@ test('без согласия рекорды не отправляются, уд
   assert.equal(calls.length, 1);
   const [, body] = calls[0];
   assert.match(body.key, /^[0-9a-f]{32}$/);
-  assert.deepEqual(body.records, [{ board: 'liked:10:20', score: 500 }, { board: 'liked:endless:20', score: 900, rounds: 12 }]);
+  assert.deepEqual(body.records, [{ board: 'liked-hard:10:20', score: 500 }, { board: 'liked-hard:endless:20', score: 900, rounds: 12 }]);
   await online.forget();
   assert.equal(online.joined(), false);
   await online.sync({ name: 'Аня', avatar: 1, photo: null });

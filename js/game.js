@@ -1,7 +1,8 @@
 import { Campaign } from './campaign.js';
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose', 'conquest'];
+export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'whose', 'conquest'];
+export const TYPED_MODES = ['liked', 'similar', 'artists', 'notes', 'backwards']; // где можно вписать название вместо выбора из четырёх
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -96,7 +97,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, fieldTimes, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false, teams: 0 };
+    this.settings = { mode: 'liked', typed: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false, teams: 0 };
     this.phase = 'lobby';
     this.used = new Set();
     this.last = null; // «Выше или ниже»: артист, с которым сравнивают следующего
@@ -132,7 +133,7 @@ export class Room {
     this.players = new Map(players.map(({ here, ...p }) => [p.id, { ...p, likes: new Map(), send: null }]));
     this.n = this.history.length;
     this.pool = pool;
-    if (pool && this.settings.mode === 'typed') this.catalog = catalogOf(pool);
+    if (pool && this.isTyped()) this.catalog = catalogOf(pool);
     const playing = !['lobby', 'final'].includes(this.phase);
     if (playing) {
       this.phase = 'loading';
@@ -181,7 +182,16 @@ export class Room {
   }
 
   sendCatalog(p) {
-    if (this.catalog) p.send({ type: 'catalog', tracks: this.catalog });
+    if (this.catalog) p.send({ type: 'catalog', tracks: this.catalog, from: 0 });
+  }
+
+  /** Новые треки в конец списка подсказок. Номера прежних не меняются. */
+  extendCatalog(tracks) {
+    const known = new Set(this.catalog.map(trackKey));
+    const from = this.catalog.length;
+    const added = catalogOf(new Map(tracks.map((t) => [trackKey(t), t]))).filter((t) => !known.has(trackKey(t)));
+    this.catalog.push(...added);
+    for (const p of this.online()) p.send({ type: 'catalog', tracks: added, from });
   }
 
   leave(id, send) {
@@ -242,7 +252,7 @@ export class Room {
       case 'settings':
         if (!host || this.phase !== 'lobby') return;
         if (MODES.includes(msg.mode) && !(this.solo && ['whose', 'conquest'].includes(msg.mode))) this.setMode(msg.mode);
-        if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
+        if (typeof msg.typed === 'boolean') this.settings.typed = msg.typed;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
         if ([2, 3, 4].includes(msg.among)) this.settings.among = msg.among;
         if ([0, 2, 3, 4].includes(msg.teams) && msg.teams !== this.settings.teams) this.deal(msg.teams);
@@ -430,7 +440,7 @@ export class Room {
     this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
     for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: series ? 1 : duel ? this.settings.hearts : 0, outAt: 0, lost: false, excused: 0 });
     this.campaign?.settle();
-    this.catalog = this.settings.mode === 'typed' ? catalogOf(this.pool) : null;
+    this.catalog = this.isTyped() ? catalogOf(this.pool) : null;
     this.save('pool', this.pool);
     this.online().forEach((p) => this.sendCatalog(p));
     this.last = null;
@@ -518,7 +528,6 @@ export class Room {
   pickRound(pick) {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
-    if (this.settings.mode === 'typed') return this.typedRound(pick);
     if (this.settings.mode === 'cover') return this.coverRound(pick);
     if (this.isHigher()) return this.higherRound(pick);
     if (this.settings.mode === 'popular') return this.popularRound(pick);
@@ -531,12 +540,6 @@ export class Room {
     const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
     const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
     return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track) }, track);
-  }
-
-  /** Вариантов нет: игрок присылает номер трека из общего списка. */
-  async typedRound({ track }) {
-    const media = await this.music.preview(track);
-    return media && this.makeRound(track, [], [], media, { kind: 'liked', ...this.credit(track) });
   }
 
   /** Обложка бывает одна у многих песен артиста, поэтому все варианты от разных артистов. */
@@ -582,6 +585,11 @@ export class Room {
     return { ...round, audio: clips[0], clips }; // своим адресом звук ответа выдал бы его
   }
 
+  /** «По памяти»: вместо вариантов строка ввода. */
+  isTyped() {
+    return this.settings.typed && TYPED_MODES.includes(this.settings.mode);
+  }
+
   isHigher() {
     return this.settings.mode === 'popular' && this.settings.higher;
   }
@@ -615,13 +623,16 @@ export class Room {
     return (track.deezer && await this.music.previewById(track.deezer)) || this.music.preview(track);
   }
 
-  /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
-  async hardOptions(track, spare) {
+  /** Неверные варианты из песен того же артиста, а если их мало, из spare и общего пула. */
+  async lookalikesOf(track, spare) {
     const own = await this.music.sameArtist(track).catch(() => []);
     // Подпись берём из того же списка, что и неверные варианты, чтобы ответ не выдавало другое написание.
     const same = own.find((t) => norm(t.title) === norm(track.title));
     let options = this.lookalikes(track, shuffle(own));
-    if (options.length < 3) options = this.lookalikes(track, [...options, ...shuffle(await spare())]);
+    if (options.length < 3) {
+      const others = await Promise.resolve(spare()).catch(() => []);
+      options = this.lookalikes(track, [...options, ...shuffle(others), ...shuffle([...this.pool.values()])]);
+    }
     return { answer: { ...track, title: same?.title ?? track.title, artists: same?.artists ?? track.artists }, options };
   }
 
@@ -640,46 +651,24 @@ export class Room {
   async likedRound({ track }) {
     const media = await this.media(track);
     if (!media) return null;
-    const spare = () => this.music.similar(track);
-    let answer = track;
-    let options;
-    if (this.settings.hard) ({ answer, options } = await this.hardOptions(track, spare));
-    else {
-      options = this.wrongOptions(track, shuffle([...this.pool.values()]));
-      if (options.length < 3) options = this.wrongOptions(track, [...options, ...shuffle(await spare())]);
-    }
-    if (options.length < 3) return null;
-    return this.trackRound(answer, options, media, { kind: 'liked', ...this.credit(track) });
+    const origin = { kind: 'liked', ...this.credit(track) };
+    if (this.isTyped()) return this.makeRound(track, [], [], media, origin); // вариантов нет, игрок присылает номер трека из общего списка
+    const { answer, options } = await this.lookalikesOf(track, () => this.music.similar(track));
+    return options.length < 3 ? null : this.trackRound(answer, options, media, origin);
   }
 
   async similarRound({ track, owner }) {
     const list = shuffle(await this.music.similar(track)).map((t) => ({ ...t, key: trackKey(t) }));
     const found = list.find((t) => !this.pool.has(t.key) && !this.used.has(t.key));
     if (!found) return null;
-    const { answer, options } = this.settings.hard
-      ? await this.hardOptions(found, () => list)
-      : { answer: found, options: this.wrongOptions(found, list) };
-    if (options.length < 3) return null;
+    const typed = this.isTyped();
+    const { answer, options } = typed ? { answer: found, options: [] } : await this.lookalikesOf(found, () => list);
+    if (!typed && options.length < 3) return null;
     const media = await this.music.previewById(found.id);
     if (!media) return null;
-    return this.trackRound(answer, options, media, { kind: 'similar', ...this.credit(track, [owner]), artist: track.artist });
-  }
-
-  /** Три неверных варианта: сначала разные артисты, повторы артиста только если не хватает. */
-  wrongOptions(answer, candidates) {
-    const titles = new Set([norm(answer.title)]);
-    const artists = new Set([norm(answer.artist)]);
-    const first = [];
-    const rest = [];
-    for (const c of candidates) {
-      const t = norm(c.title);
-      if (titles.has(t)) continue;
-      titles.add(t);
-      const a = norm(c.artist);
-      (artists.has(a) ? rest : first).push(c);
-      artists.add(a);
-    }
-    return [...first, ...rest].slice(0, 3);
+    if (typed) this.extendCatalog(list); // самого трека в пуле нет, вместе с ним в подсказки идут и остальные похожие
+    const origin = { kind: 'similar', ...this.credit(track, [owner]), artist: track.artist };
+    return typed ? this.makeRound(answer, [], [], media, origin) : this.trackRound(answer, options, media, origin);
   }
 
   trackRound(answer, wrong, media, origin) {
@@ -766,7 +755,7 @@ export class Room {
 
   answer(p, { n, choice }) {
     if (this.phase !== 'play' || n !== this.n || !this.active(p) || this.round.answers.has(p.id)) return;
-    const typed = this.settings.mode === 'typed'; // здесь -1 значит «не знаю»
+    const typed = this.isTyped(); // здесь -1 значит «не знаю»
     if (!Number.isInteger(choice) || choice < (typed ? -1 : 0) || choice >= (typed ? this.catalog : this.round.options).length) return;
     const misses = this.round.misses.get(p.id) ?? [];
     if (misses.includes(choice)) return; // повтор попытку не тратит
@@ -797,7 +786,7 @@ export class Room {
   reveal() {
     if (this.phase !== 'play') return;
     this.phase = 'reveal';
-    if (this.settings.mode === 'typed') this.collectGuesses();
+    if (this.isTyped()) this.collectGuesses();
     const { answers, bluffers, answer } = this.round;
     const fooled = [...answers].filter(([id, a]) => !bluffers.has(id) && !a.right).length;
     const guessers = [...this.players.values()].filter((p) => !bluffers.has(p.id) && (p.send || answers.has(p.id))).length;
@@ -901,7 +890,7 @@ export class Room {
     const mates = [...this.players.values()];
     let options = r?.options;
     let mine = r?.answers.get(p.id)?.choice ?? null;
-    if (this.phase === 'play' && this.settings.mode === 'typed' && mine >= 0 && mine !== null) {
+    if (this.phase === 'play' && this.isTyped() && mine >= 0 && mine !== null) {
       options = [this.catalog[mine]]; // пока раунд идёт, игрок видит только свой ответ
       mine = 0;
     }
@@ -958,6 +947,7 @@ export class Room {
         clips: r.clips ?? null, // «Что популярнее»: отрывки всех вариантов по порядку
         picture: this.settings.mode === 'cover' ? r.answer.cover : null,
         versus: r.versus && this.phase !== 'loading' ? { prev: r.versus.prev, next: open ? r.versus.next : { ...r.versus.next, fans: null } } : null,
+        typed: this.isTyped(),
         kind: this.isHigher() ? 'higher' : this.settings.mode,
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
         saver: this.phase !== 'loading' && r.savers.has(p.id), // трек игрока, но без лайка

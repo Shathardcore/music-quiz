@@ -8,18 +8,17 @@ import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
 import { reverseClip } from './reverse.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
-import { createRecords } from './records.js';
+import { boardOf, createRecords, tableOf, TABLES, withBonus, withOldTyped } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
 import { SpotifyError, fetchExtras, fetchLikes, fetchPhoto, finishLogin, forgetSession, hasSession, login, refetchLikes, saveTrack } from './spotify.js';
 import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose', 'conquest'];
+const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'whose', 'conquest'];
 const NO_DUEL = ['whose', 'conquest']; // владелец лайка там не угадывает, а у «Захвата» свои замки
-const NO_HARD = ['cover', 'popular', 'typed', 'whose']; // варианты там не песни одного артиста, хард не действует
+const NO_TYPED = ['cover', 'popular', 'whose', 'conquest']; // там нет строки ввода: одна обложка бывает у многих песен
 const SOLO_MODES = MODES.filter((id) => !['whose', 'conquest'].includes(id));
-const TOP_MODES = SOLO_MODES.flatMap((id) => (id === 'popular' ? [id, 'higher'] : id)); // у «Выше или ниже» своя таблица
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
 // ---------- мелочи ----------
@@ -491,7 +490,7 @@ function enter(connect, name, code = '', past = {}) {
         });
       }
     },
-    catalog: (tracks) => (catalog = prepareSearch(tracks)),
+    catalog: (tracks, from) => (catalog = [...catalog.slice(0, from), ...prepareSearch(tracks).map((e) => ({ ...e, index: e.index + from }))]),
     lost: () => toast(t('reconnecting'), true),
     error: leave,
   });
@@ -1022,18 +1021,18 @@ function segment(name, values, label = String) {
   return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, label(v))));
 }
 
-const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.includes(mode);
+const isTyped = (mode = state.settings.mode) => state.settings.typed && !NO_TYPED.includes(mode);
 const duelName = () => (state.solo ? 'endless' : 'duel'); // в игре одному те же сердечки, но раунды без конца
 const isHigher = (mode = state.settings.mode) => mode === 'popular' && state.settings.higher;
 const isSeries = (mode) => Boolean(state.solo) && isHigher(mode); // до первой ошибки
 const isDuel = (mode = state.settings.mode) => isSeries(mode) || Boolean(state.settings.duel && !NO_DUEL.includes(mode));
-const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isHard() && t('hard').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
+const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isTyped() && t('typed').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
 
-/** Рубильник hard или duel: рычаг опущен на контакт, значит включено. */
-function powerSwitch(name, label = name) {
+/** Рубильник typed или duel: рычаг опущен на контакт, значит включено. */
+function powerSwitch(name, label = name, about = `${label}About`) {
   const lever = el('span.lever', { 'aria-hidden': 'true' });
   lever.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
-  return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(label)), t(`${label}About`)), lever);
+  return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(label)), t(about)), lever);
 }
 
 /** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
@@ -1062,7 +1061,7 @@ function lobby(fresh) {
               } }, el('b', t(id)), el('span', aboutMode(id))))), el('p.modeabout', { 'data-about': '' })),
         el('section.panel', { 'data-page': 'setup' },
             el('h2', t('settings')),
-            el('div.switches', powerSwitch('hard'), el('div.choice', { 'data-higher': '' }, segment('higher', [false, true], (v) => t(v ? 'higher' : 'mostPopular'))), powerSwitch('duel', duelName())),
+            el('div.switches', powerSwitch('typed', 'typed', state.solo ? 'typedSolo' : 'typedAbout'), el('div.choice', { 'data-higher': '' }, segment('higher', [false, true], (v) => t(v ? 'higher' : 'mostPopular'))), powerSwitch('duel', duelName())),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
@@ -1087,7 +1086,7 @@ function lobby(fresh) {
     b.setAttribute('aria-pressed', String(state.settings[b.dataset.set]) === b.dataset.value);
     b.disabled = !state.isHost;
   }
-  for (const [name, on, banned] of [['hard', isHard(), NO_HARD], ['duel', isDuel(), NO_DUEL]]) {
+  for (const [name, on, banned] of [['typed', isTyped(), NO_TYPED], ['duel', isDuel(), NO_DUEL]]) {
     const b = $(`[data-switch=${name}]`);
     if (!b) continue;
     const off = banned.includes(state.settings.mode) || (name === 'duel' && isSeries());
@@ -1096,8 +1095,8 @@ function lobby(fresh) {
     b.disabled = !state.isHost || off;
   }
   for (const id of ['artists', 'backwards', 'popular']) $(`[data-value=${id}] span`).textContent = aboutMode(id);
-  // В «Что популярнее» харда нет, на его месте выбор вопроса.
-  $('[data-switch=hard]').hidden = state.settings.mode === 'popular';
+  // В «Что популярнее» вписывать нечего, на месте рубильника выбор вопроса.
+  $('[data-switch=typed]').hidden = state.settings.mode === 'popular';
   $('[data-higher]').hidden = state.settings.mode !== 'popular';
   $('[data-switch=duel] span').lastChild.textContent = t(isSeries() ? 'oneMiss' : `${duelName()}About`);
   $('[data-among]').hidden = state.settings.mode !== 'popular' || isHigher();
@@ -1116,10 +1115,14 @@ function lobby(fresh) {
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
   if (fresh) showPage(); // он подбирает размер, поэтому лишние настройки уже должны быть скрыты
   if (state.solo) {
-    $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
-      const best = record(mode);
-      return el(best ? 'li' : 'li.empty', el('span.who', t(isHigher(mode) ? 'higher' : mode)), el(best ? 'b.points' : 'span', best ? String(best) : '–'));
-    }));
+    const table = tableNow();
+    $('[data-wait]').hidden = false;
+    $('[data-wait]').classList.toggle('counted', Boolean(table));
+    $('[data-wait]').textContent = t(table ? 'counted' : 'notCounted');
+    const mine = TABLES.filter(bestIn);
+    $('[data-people]').replaceChildren(...mine.length
+      ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', t(id)), bestIn(id).typed && typedMark(), el('b.points', String(bestIn(id).score))))
+      : [el('li.empty', t('noRecords'))]);
     return;
   }
   const focused = document.activeElement?.dataset.team;
@@ -1139,100 +1142,95 @@ function teamButton(p) {
   return el(`button.team.c${p.team}`, { type: 'button', 'data-team': p.id, 'aria-label': `${name}. ${t('changeTeam', { name: p.name })}`, onclick: () => send({ type: 'team', id: p.id }) }, name);
 }
 
-// Рекорды одиночной игры: свои для каждого режима, харда, числа раундов и секунд.
+// Рекорды одиночной игры. Какие партии идут в зачёт, решает tableOf в records.js.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
-const recordName = (mode) => (isHigher(mode) ? 'higher' : isHard(mode) ? `${mode}-hard` : mode);
-const recordKey = (mode) => `${recordName(mode)}:${isDuel(mode) ? 'endless' : state.settings.rounds}:${state.settings.seconds}`;
-const record = (mode) => store.get('records2')?.[recordKey(mode)] ?? 0;
+const recordKey = (mode) => boardOf({ mode: isHigher(mode) ? 'higher' : mode, typed: isTyped(mode), rounds: isDuel(mode) ? 'endless' : state.settings.rounds, seconds: state.settings.seconds });
+/** Счёт для рекорда: «По памяти» труднее, поэтому ×1,2. */
+const recordScore = (score) => (isTyped() ? withBonus(score) : score);
+const isTypedBoard = (board) => board.includes('typed');
+const typedMark = () => el('small.typedmark', t('typed'));
 
-/** Запоминает счёт, если он лучше прежнего. */
+/** Таблица, в которую пойдёт партия с нынешними настройками, или null. */
+const tableNow = () => {
+  const { mode, twist, among } = state.settings;
+  if ((mode === 'backwards' && twist !== 'reverse') || (mode === 'popular' && !isHigher() && among !== 2)) return null;
+  return tableOf(recordKey(mode));
+};
+/** Лучший результат игрока в таблице: {score, typed} или undefined. */
+const bestIn = (table) => Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table)
+  .map(([board, score]) => ({ score, typed: isTypedBoard(board) })).sort((a, b) => b.score - a.score)[0];
+const bestNow = () => (tableNow() && bestIn(tableNow())?.score) ?? 0;
+
+/** Запоминает счёт, если партия в зачёт и он лучше прежнего. */
 function saveRecord() {
-  const { mode } = state.settings;
-  const [{ score }] = state.players;
-  store.set('lastBoard', recordKey(mode)); // с неё откроется таблица на главной
-  if (score <= record(mode)) return;
-  store.set('records2', { ...store.get('records2'), [recordKey(mode)]: score });
-  store.set('recordRounds', { ...store.get('recordRounds'), [recordKey(mode)]: state.n });
+  if (!tableNow()) return;
+  const board = recordKey(state.settings.mode);
+  const score = recordScore(state.players[0].score);
+  store.set('lastBoard', board); // с неё откроется таблица на главной
+  if (score <= (store.get('records2')?.[board] ?? 0)) return;
+  store.set('records2', { ...store.get('records2'), [board]: score });
+  store.set('recordRounds', { ...store.get('recordRounds'), [board]: state.n });
 }
 
 // ---------- общая таблица рекордов ----------
 
 const online = createRecords(store);
+const oldTyped = withOldTyped(store.get('records2'));
+if (oldTyped) store.set('records2', oldTyped);
 const myName = () => store.get('name') || t('player');
 /** Фото из Spotify видно всем, только если игрок сам выбрал его для таблицы. */
 const canShowPhoto = () => /^https:\/\/i\.scdn\.co\/image\/[0-9a-f]{20,80}$/.test(photo ?? '');
 const myCard = () => ({ name: myName(), avatar: myCat() ?? 0, photo: store.get('recordsFace') === 'photo' && canShowPhoto() ? photo : null });
 const syncRecords = () => online.sync(myCard());
-const isEndless = (board) => board.split(':')[1] === 'endless';
 const modeOf = (board) => board.split(/[-:]/)[0];
 const topButton = () => el('button.btn.quiet.small', { type: 'button', 'data-top': '', onclick: topDialog }, t('topTable'));
 
-/** Таблица на каждый режим, бесконечная игра отдельно. Число раундов, хард и секунды её не делят, они подписаны под именем. */
+/** Одна таблица на режим, «Без конца» общая. Пустых клавиш нет, «По памяти» отмечено у результата. */
 function topDialog() {
-  const start = state ? recordKey(state.settings.mode) : store.get('lastBoard') ?? 'liked:10:20';
-  let mode = modeOf(start);
-  let endless = isEndless(start);
+  let table = (state ? tableNow() : tableOf(store.get('lastBoard') ?? '')) ?? 'liked';
   let looking = true; // пока игрок сам не выбрал, пустую таблицу меняем на самую заполненную
   let asked = 0;
-  const tabs = (names, current, choose) => el('div.seg', { role: 'group' }, Object.entries(names).map(([id, text]) => el('button', { type: 'button', 'data-top-id': id, 'aria-pressed': String(id === current()), onclick: () => {
-    looking = false;
-    choose(id);
-    load();
-  } }, text)));
-  const modes = tabs(Object.fromEntries(TOP_MODES.map((id) => [id, t(id)])), () => mode, (id) => {
-    mode = id;
-    if (id === 'higher') endless = true; // там одна серия, раундов нет
-  });
-  const kinds = tabs({ rounds: t('rounds'), endless: t('endless') }, () => (endless ? 'endless' : 'rounds'), (id) => (endless = id === 'endless'));
+  const keys = el('div.seg', { role: 'group' });
   const list = el('div.toplist', { 'aria-live': 'polite' });
   const own = el('ol.people.own');
   const foot = el('div.topfoot');
   const box = el('dialog.panel.top10', { 'aria-labelledby': 'toptitle', onclose: () => box.remove() },
     el('div.tophead', el('h2', { id: 'toptitle' }, t('topTable')), el('button.btn.quiet.small', { type: 'button', autofocus: true, onclick: () => box.close() }, t('close'))),
-    el('div.topkeys', modes, kinds), list, own, foot);
+    keys, el('p.toprule'), list, own, foot);
   const row = (r) => {
-    const [kind, rounds, time] = r.board.split(':');
+    const about = table === 'endless' && t(modeOf(r.board) === 'typed' ? 'liked' : modeOf(r.board));
     return el(r.me ? 'li.mine' : 'li', el('span.place', String(r.place)), avatar({ name: r.name, color: r.place % 8, avatar: r.photo ?? r.avatar, spare: r.avatar }),
-      el('span.who', el('span.nick', { title: r.name }, r.name), el('small', [kind.endsWith('-hard') && t('hard').toLowerCase(), rounds !== 'endless' && t('nRounds', { n: Number(rounds) }), seconds(time * 1000, 0)].filter(Boolean).join(', '))), el('b.points', String(r.score)));
+      el('span.who', el('span.nick', { title: r.name }, r.name), about && el('small', about), isTypedBoard(r.board) && typedMark()), el('b.points', String(r.score)));
   };
 
-  /** counts: сколько рекордов в каждой паре «режим и длина». Пустые клавиши приглушены. */
-  function drawTabs(counts = null) {
-    for (const b of modes.children) {
-      const id = b.dataset.topId;
-      b.setAttribute('aria-pressed', String(id === mode));
-      if (counts) b.classList.toggle('blank', !counts.some((c) => c.mode === id));
-    }
-    for (const b of kinds.children) {
-      const long = b.dataset.topId === 'endless';
-      b.setAttribute('aria-pressed', String(long === endless));
-      b.disabled = mode === 'higher' && !long;
-      if (counts) b.classList.toggle('blank', !counts.some((c) => c.mode === mode && c.endless === long));
-    }
+  /** filled: таблицы, где уже есть результаты. */
+  function drawKeys(filled) {
+    keys.replaceChildren(...TABLES.filter((id) => id === table || filled.has(id)).map((id) => el('button', { type: 'button', 'data-top-id': id, 'aria-pressed': String(id === table), onclick: () => {
+      looking = false;
+      table = id;
+      drawKeys(filled);
+      load();
+    } }, t(id))));
+    box.querySelector('.toprule').textContent = t(table === 'higher' ? 'ruleHigher' : table === 'endless' ? 'ruleEndless' : 'rule');
   }
   async function load(before) {
     const n = ++asked;
-    drawTabs();
     list.replaceChildren(el('p', t('loadingTop')));
     own.replaceChildren();
     try {
       await (before ? before() : syncRecords());
-      const { rows, me: mine, boards } = await online.top(mode, endless);
+      const { rows, me: mine, boards } = await online.top(table);
       if (n !== asked) return; // уже выбрали другую таблицу
-      const counts = [];
-      for (const [board, players] of boards) {
-        const known = counts.find((c) => c.mode === modeOf(board) && c.endless === isEndless(board));
-        if (known) known.players += players;
-        else counts.push({ mode: modeOf(board), endless: isEndless(board), players });
-      }
-      if (looking && !rows.length && counts.length) {
+      const filled = new Map();
+      for (const [board, players] of boards) if (tableOf(board)) filled.set(tableOf(board), (filled.get(tableOf(board)) ?? 0) + players);
+      if (looking && !rows.length && filled.size) {
         looking = false;
-        ({ mode, endless } = counts.reduce((a, b) => (b.players > a.players ? b : a)));
+        [table] = [...filled].reduce((a, b) => (b[1] > a[1] ? b : a));
         load();
         return;
       }
       looking = false;
-      drawTabs(counts);
+      drawKeys(filled);
       list.replaceChildren(rows.length ? el('ol.people', rows.map(row)) : el('p', t('topEmpty')));
       if (mine && !rows.some((r) => r.me)) own.replaceChildren(row({ ...mine, me: true }));
       list.querySelector('.mine')?.scrollIntoView({ block: 'nearest' });
@@ -1273,10 +1271,9 @@ function topDialog() {
 /** После игры: место игрока рядом с кнопкой таблицы. */
 function topLine() {
   const place = el('span');
-  const mode = isHigher() ? 'higher' : state.settings.mode;
-  const endless = isDuel();
-  if (online.joined()) {
-    syncRecords().then(() => online.top(mode, endless)).then(({ me: mine, total }) => {
+  const table = tableNow();
+  if (table && online.joined()) {
+    syncRecords().then(() => online.top(table)).then(({ me: mine, total }) => {
       if (mine) place.textContent = t('topPlace', { place: mine.place, total });
     }).catch((e) => console.warn(e)); // рекорд уйдёт в следующий раз
   }
@@ -1357,14 +1354,14 @@ function markRow(marks) {
 /** Вместо таблицы в игре одному: счёт, множитель и рекорд, к которому идёшь. */
 function scoreCard() {
   const [me] = state.players;
-  const best = record(state.settings.mode);
+  const best = bestNow();
   return el('div.scorecard',
     el('div', el('span', t('points')), el('b.big', String(me.score)), me.gained ? el('small.up', `+${me.gained}`) : null),
     state.duel && hearts(me),
     el('dl',
       el('div', el('dt', t('multiplier')), el('dd', el('span.times', { 'data-x': me.next }, times(me.next)))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),
-      el('div', el('dt', t('record')), el('dd', !best ? t('none') : me.score > best ? t('beaten') : String(best)))),
+      tableNow() && el('div', el('dt', t('record')), el('dd', !best ? t('none') : recordScore(me.score) > best ? t('beaten') : String(best)))),
     markRow(me.stats.marks),
     el('button.btn.quiet.small', { type: 'button', onclick: () => {
       if (state.duel) { // бесконечную игру можно закончить самому, счёт не пропадает
@@ -1456,7 +1453,7 @@ function gameScreen(discNode, under, main) {
   stage.classList.toggle('alone', state.solo);
   stage.classList.toggle('canlike', Boolean(likes));
   stage.classList.toggle('sliced', state.settings.mode === 'popular' && !isHigher());
-  stage.classList.toggle('typed', state.settings.mode === 'typed');
+  stage.classList.toggle('typed', isTyped());
   stage.classList.toggle('playing', !audio.paused);
   stage.classList.toggle('revealed', state.phase === 'reveal');
   app.replaceChildren(bar(), stage);
@@ -1845,8 +1842,8 @@ function round(fresh) {
           playing ? question(r) : [el('p.big', verdict()), el('p', duelText() || originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
-        state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
-        state.solo && !(playing && r.kind === 'typed') && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
+        state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
       ]);
     if (playing) {
       const end = performance.now() + r.leftMs;
@@ -1863,7 +1860,7 @@ function round(fresh) {
     } else {
       buzz(r.mine !== null && r.correct.includes(r.mine) ? [14, 40, 22] : 30);
     }
-    if (!playing && r.kind === 'typed') scrollTo(0, 0); // при вводе экран телефона был прокручен к строке
+    if (!playing && r.typed) scrollTo(0, 0); // при вводе экран телефона был прокручен к строке
     if (playing && r.kind === 'popular') {
       app.querySelector('.stage .disc').append(sectors(r.clips));
       playInTurn(r.leftMs, r.clips);
@@ -1944,14 +1941,15 @@ const playedList = () => state.history?.length > 0 && el('div.tracks', { 'data-p
   el('li', t.cover ? el('img', { src: t.cover, alt: '', loading: 'lazy' }) : el('span.nocover', '♪'), trackLines(t), likes && likeButton(t)))));
 
 function soloFinal() {
-  const [{ score, stats }] = state.players;
-  const best = record(state.settings.mode);
+  const [{ score: points, stats }] = state.players;
+  const score = tableNow() ? recordScore(points) : points;
+  const best = bestNow();
   saveRecord();
-  const note = score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
+  const note = !tableNow() ? null : score > best ? (best ? t('newRecord', { n: best }) : t('firstRecord'))
     : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
   const fact = (name, value) => el('div', el('dt', name), el('dd', value));
   app.replaceChildren(bar(), el('section.final',
-    el('div.title', el('h1', t('nPoints', { n: score })), note && el('p.lead', note)),
+    el('div.title', el('h1', t('nPoints', { n: score })), note && el('p.lead', score !== points ? `${note}. ${points} ${times(1.2)} = ${score}` : note)),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
     finalTabs(),
     el('div.boardbox', { 'data-page': 'board' }, el('div.scorecard.wide',

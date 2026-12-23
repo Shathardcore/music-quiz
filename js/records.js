@@ -2,11 +2,36 @@
 // Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
 
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
-const BOARD = /^(typed|cover|popular|(liked|similar|notes|artists|backwards)(-hard)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
+const BOARD = /^(typed|cover|popular|(liked|similar|notes|artists|backwards)(-hard|-typed)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
 const isBoard = (board) => BOARD.test(board);
-/** Все таблицы режима: с хардом и без, с любым числом раундов и секунд. Сервер сливает их в одну. */
-export const boardsOf = (mode, endless) => [mode, `${mode}-hard`].flatMap((name) => (endless ? ['endless'] : [5, 10, 15, 20])
-  .flatMap((rounds) => [10, 20, 30].map((time) => `${name}:${rounds}:${time}`))).filter(isBoard);
+const SONGS = ['liked', 'similar', 'artists', 'notes', 'backwards']; // угадывают трек по звуку
+/**
+ * Доска партии. «-hard» осталось от прежнего рубильника: варианты одного артиста теперь всегда, и старые такие рекорды
+ * сравнимы с новыми. Доски тех же режимов без «-hard» набраны с простыми вариантами и больше не показываются.
+ */
+export const boardOf = ({ mode, typed, rounds, seconds }) => `${mode}${typed ? '-typed' : SONGS.includes(mode) ? '-hard' : ''}:${rounds}:${seconds}`;
+export const withBonus = (score) => Math.round(score * 1.2);
+
+/** Таблица, куда идёт результат: режим, «higher», «endless» (одна на все режимы) или null, если партия не в зачёт. */
+export function tableOf(board) {
+  const [kind, rounds, time] = board.split(':');
+  if (!isBoard(board) || time !== '20' || SONGS.includes(kind)) return null;
+  if (kind === 'higher') return 'higher';
+  if (rounds === 'endless') return 'endless';
+  // «По памяти» раньше был режимом на лайках
+  return rounds !== '10' ? null : kind === 'typed' ? 'liked' : kind.split('-')[0];
+}
+export const TABLES = [...SONGS, 'cover', 'popular', 'higher', 'endless'];
+/** Доски сервера, из которых складывается таблица. */
+export const boardsOf = (table) => ['higher', 'typed', 'cover', 'popular', ...SONGS.flatMap((k) => [`${k}-hard`, `${k}-typed`])]
+  .flatMap((k) => [`${k}:10:20`, `${k}:endless:20`]).filter((board) => tableOf(board) === table);
+
+/** Прежние рекорды режима «По памяти» получают тот же множитель, что и рубильник. Возвращает новое содержимое или null. */
+export function withOldTyped(best) {
+  const moved = Object.entries(best ?? {}).filter(([board]) => board.startsWith('typed:'))
+    .map(([board, score]) => [`liked-${board}`, withBonus(score)]).filter(([board, score]) => !(best[board] >= score));
+  return moved.length ? { ...best, ...Object.fromEntries(moved) } : null;
+}
 
 async function call(path, body) {
   const res = await fetch(URL + path, {
@@ -22,7 +47,7 @@ async function call(path, body) {
 /** Какие рекорды ещё не в таблице. sent: что и с какой карточкой {name, avatar, photo} отправлено в прошлый раз. */
 export function unsent(best, sent, card) {
   const renamed = ['name', 'avatar', 'photo'].some((k) => (sent?.[k] ?? null) !== (card[k] ?? null));
-  return Object.entries(best ?? {}).filter(([board, score]) => isBoard(board) && score > 0 && (renamed || sent.best[board] !== score));
+  return Object.entries(best ?? {}).filter(([board, score]) => tableOf(board) && score > 0 && (renamed || sent.best[board] !== score));
 }
 
 /** store: хранилище из app.js. Ключ игрока секретный: по нему сервер узнаёт, чьи строки менять. */
@@ -58,7 +83,7 @@ export function createRecords(store) {
       store.set('recordsKey', null);
       store.set('recordsSent', null);
     },
-    /** Лучшие в режиме, у игрока одна строка. boards в ответе: [[таблица, игроков]] по всей игре. */
-    top: (mode, endless) => call('top', { boards: boardsOf(mode, endless), key: store.get('recordsKey') ?? undefined }),
+    /** Лучшие в таблице, у игрока одна строка. boards в ответе: [[таблица, игроков]] по всей игре. */
+    top: (table) => call('top', { boards: boardsOf(table), key: store.get('recordsKey') ?? undefined }),
   };
 }

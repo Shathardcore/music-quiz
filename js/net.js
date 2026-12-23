@@ -73,7 +73,7 @@ function accept(room, conn, hostId) {
 }
 
 /** Ведущий и одиночная игра получают сообщения комнаты без сети. */
-const deliver = (on) => (msg) => (msg.type === 'catalog' ? on.catalog(msg.tracks) : on.state(msg));
+const deliver = (on) => (msg) => (msg.type === 'catalog' ? on.catalog(msg.tracks, msg.from) : on.state(msg));
 
 /** Снимки игры ведущего уходят в хранилище браузера. */
 const saver = (id, code) => (part, value) => saveGame(id, part, part === 'room' ? { ...value, code, v: VERSION } : value);
@@ -260,7 +260,7 @@ export function guest({ id, name, code, back = false }, on) {
         else if (msg.type === 'error') finish(t(msg.key === 'oldVersion' ? 'oldVersion' : 'roomFull'));
         else if (msg.type === 'replaced') finish(t('otherTab'), 'replaced');
         else if (msg.type === 'closed') finish(t('hostLeft'), 'closed');
-        else if (msg.type === 'catalog') on.catalog(msg.tracks);
+        else if (msg.type === 'catalog') on.catalog(msg.tracks, msg.from);
         else if (msg.type === 'state' && !greeted) finish(t('oldVersion')); // у ведущего открыта старая страница
         else if (msg.type === 'state') {
           clearTimeout(timer);
