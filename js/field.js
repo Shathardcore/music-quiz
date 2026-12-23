@@ -72,12 +72,12 @@ function tower(x, foot, w, h, color, flag) {
 const stump = (x, foot, w) => `<path d="M${x - w / 2} ${foot}v-10l${w * 0.22} 4 ${w * 0.18}-8 ${w * 0.2} 7 ${w * 0.18}-3 ${w * 0.22} 5v5q${-w / 2} 4 ${-w} 0z" fill="url(#fstone)" stroke="${INK}" stroke-width="1.600" stroke-linejoin="round"/>
   <g fill="#cfc393" stroke="${INK}" stroke-width="1.200"><path d="M${x - w / 2 - 3} ${foot + 3}l3-5 5 2 0 4z"/><path d="M${x + w / 2 - 4} ${foot + 4}l2-5 6 1 1 4z"/></g>`;
 
-function castle(color, towers, hit) {
+function castle(color, towers) {
   // Первой рушится правая башня, последней средняя.
   const parts = [[2, 0, 6, 19, 42, true], [1, -25, 15, 17, 30, false], [0, 25, 15, 17, 30, false]];
   const alive = [1, 2, 3].map((n) => towers >= n); // средняя, левая, правая
   return `<ellipse cx="5" cy="22" rx="42" ry="12" fill="#0b1209" opacity=".32"/>
-    ${parts.map(([, x, foot, w, h, flag], i) => (alive[i] ? tower(x, foot, w, h, color, flag) : `<g${hit && i === towers ? ' class="crash"' : ''}>${stump(x, foot, w)}</g>`)).join('')}
+    ${parts.map(([, x, foot, w, h, flag], i) => (alive[i] ? tower(x, foot, w, h, color, flag) : stump(x, foot, w))).join('')}
     <path d="M-34 24V8h7v4h7V8h7v4h7V8h12v4h7V8h7v4h7V8h7v16q-34 6-68 0z" fill="url(#fstone)" stroke="${INK}" stroke-width="1.600" stroke-linejoin="round"/>
     <g stroke="#7d7148" stroke-opacity=".5" stroke-width="1.200" stroke-linecap="round"><path d="M-29 18h9M20 19h9M-24 23h6M22 14h7"/></g>`;
 }
@@ -98,54 +98,184 @@ function token(p, size = 1) {
   return `<g transform="scale(${size})"><ellipse cx="3" cy="6" rx="21" ry="20" fill="#0b1209" opacity=".4"/><circle r="21" fill="url(#fbrass)" stroke="${INK}" stroke-width="1.600"/><circle r="17" fill="${PAINT[p.color][0]}"/><g clip-path="url(#fround)">${inside}</g><circle r="17" fill="none" stroke="${INK}" stroke-width="1.400"/><path d="M-13-13A18.500 18.500 0 0 1 4-18.500" fill="none" stroke="#fffbe0" stroke-width="1.800" stroke-linecap="round"/></g>`;
 }
 
-const MARK = {
-  won: '<circle r="10" fill="#a8cf62" stroke="#1a2414" stroke-width="1.600"/><path d="M-4.500 0l3 3.500 6-7" fill="none" stroke="#1a2414" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>',
-  held: '<path d="M0-12L10-8V0C10 7 5 10.500 0 13-5 10.500-10 7-10 0V-8z" fill="url(#fbrass)" stroke="#1a2414" stroke-width="1.600" stroke-linejoin="round"/><path d="M0-8V9" stroke="#7a5d16" stroke-width="1.400"/>',
-};
+const FRAME = `<path d="${FACE}" fill="none" stroke="${INK}" stroke-width="9" stroke-linejoin="round"/><path d="${FACE}" fill="none" stroke="#fff6cf" stroke-width="5" stroke-linejoin="round"/>`;
+const SHIELD = '<path d="M0-20L17-13V0C17 12 9 18 0 22-9 18-17 12-17 0V-13z" fill="url(#fbrass)" stroke="#1a2414" stroke-width="2" stroke-linejoin="round"/><path d="M0-14V16M-11-2H11" stroke="#7a5d16" stroke-width="2"/>';
 
-/** Нападение: дорожка от своей клетки и фишка у чужой. */
-function raid({ by, from, to, castle: onCastle, won }, i, done, atCastle) {
-  if (!by || !from) return '';
+/** Нападение: фишка игрока на границе и стрелка в чужую клетку. Стоит на месте, пока бой не решён. */
+function arrow({ by, from, to, side }) {
   const [x, y] = at(from);
   const [u, v] = at(to);
-  const k = atCastle || onCastle ? 0.42 : 0.62; // замок не закрываем
-  const [ex, ey] = [x + (u - x) * k, y + (v - y) * k];
-  const [sx, sy] = [x + (u - x) * 0.12, y + (v - y) * 0.12];
-  const line = `M${f(sx)} ${f(sy)}L${f(ex)} ${f(ey)}`;
-  return `<g class="raid" style="--dx:${f(sx - ex)}px;--dy:${f(sy - ey)}px;--i:${i}"><path d="${line}" stroke="${INK}" stroke-width="10" stroke-linecap="round" opacity=".85"/><path d="${line}" stroke="#fff6cf" stroke-width="5" stroke-dasharray=".1 9" stroke-linecap="round"/>
-    <g transform="translate(${f(ex)} ${f(ey)})"><g class="${done ? (won ? 'piece' : 'piece back') : 'piece'}">${token(by, 0.86)}${done ? `<g transform="translate(14 13)"><g class="mark">${MARK[won ? 'won' : 'held']}</g></g>` : ''}</g></g></g>`;
+  const turn = (Math.atan2(v - y, u - x) * 180) / Math.PI;
+  const shift = 11 * side; // встречные нападения не перекрывают друг друга
+  return `<g transform="translate(${f(x)} ${f(y)}) rotate(${f(turn)}) translate(0 ${shift})"><g class="move"><path d="M36-6H56V-15L76 0 56 15V6H36z" fill="${PAINT[by.color][1]}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/><g transform="translate(31 0) rotate(${f(-turn)})">${token(by, 0.74)}</g></g></g>`;
 }
 
-/** Поле целиком. label(cell, owner): подпись клетки для тех, кто играет с клавиатуры или читалкой. */
-export function fieldSvg(field, players, { can, mine, label }) {
-  const who = new Map(players.map((p) => [p.id, p]));
-  const picking = new Set(can);
-  const raids = [...field.raids, ...field.fights].map((r) => ({ ...r, by: who.get(r.by) }));
-  const changed = new Set(field.fights.filter((x) => x.won).map((x) => x.to));
-  const fallen = new Set(field.fights.filter((x) => x.fell).map((x) => x.to));
-  const cells = field.cells.map((c) => ({ ...c, spot: at(c.key), p: who.get(c.owner) })).sort((a, b) => a.spot[1] - b.spot[1] || a.spot[0] - b.spot[0]);
-  const color = (c) => c.p?.color ?? 'm';
-  const tile = (c) => {
-    const [x, y] = c.spot;
-    const paint = c.p ? PAINT[c.p.color] : MOSS;
-    const open = picking.has(c.key);
-    return `<g class="tile${open ? ' can' : ''}${changed.has(c.key) ? ' new' : ''}" transform="translate(${f(x)} ${f(y)})" data-cell="${c.key}"${open ? ` role="button" tabindex="0" aria-label="${escape(label(c))}"` : ''}>
-      <path d="${FACE}" transform="translate(3 13)" fill="#0b1209" opacity=".35"/><path d="${FACE}" transform="translate(0 8)" fill="${paint[3]}"/><path d="${FACE}" fill="url(#fp${color(c)})"/>${c.p?.shade ? `<path d="${FACE}" fill="${INK}" opacity="${SHADES[c.p.shade % SHADES.length]}"/>` : ''}<path d="${FACE}" fill="url(#fgrain)" opacity=".7"/>
-      <path d="${FACE}" fill="none" stroke="url(#fedge)" stroke-width="2"/><path d="${RIM}" fill="none" stroke="url(#fpit)" stroke-width="1.600"/>${c.castle && c.owner === mine ? `<path d="${RIM}" fill="none" stroke="#fff6cf" stroke-width="4.500"/>` : ''}${open ? `<path class="glow" d="${hex(R - 5, 6)}"/>` : ''}</g>`;
+/** Счёт боя на клетке: слева нападающий, справа хозяин. */
+function score({ to, won, castle: onCastle }, [mine, theirs]) {
+  const [x, y] = at(to);
+  const half = (n, dx, best) => `<text x="${dx}" y="6.500" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="18" fill="${best ? INK : '#7c7450'}">${n}</text>`;
+  return `<g transform="translate(${f(x)} ${f(y + (onCastle ? -8 : 25))})"><g class="move"><rect x="-42" y="-14" width="84" height="28" rx="8" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><path d="${won ? 'M-39-11H0V11H-39z' : 'M0-11H39V11H0z'}" fill="#a8cf62"/>${half(mine, -20, won)}${half(theirs, 20, !won)}<path d="M0-13V13" stroke="${INK}" stroke-width="1.600"/></g></g>`;
+}
+
+export const FIGHT = { start: 700, step: 1100, turn: 550 }; // начало боёв, время на бой и когда в нём видно исход
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const build = (html) => {
+  const box = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  box.innerHTML = html;
+  return box;
+};
+const play = (node, frames, options) => (calm() ? null : (node.querySelector('.move') ?? node).animate(frames, { duration: 350, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'backwards', ...options }));
+
+/** Живое поле: перерисовывает только то, что изменилось, поэтому движение не начинается заново при каждом сообщении. */
+export function createField() {
+  const box = document.createElement('div');
+  box.className = 'fieldbox';
+  let layers; // {имя слоя: Map(ключ → {html, node})}
+  let shown = new Map(); // клетки, как их видно сейчас
+  let radius;
+  let timers = [];
+  let battle = null; // ход, бои которого уже показаны
+
+  function layer(name, items, { added, changed } = {}) {
+    const { node: root, parts } = layers[name];
+    const keys = new Set(items.map(([key]) => key));
+    for (const [key, part] of parts) {
+      if (keys.has(key)) continue;
+      part.node.remove();
+      parts.delete(key);
+    }
+    for (const [key, html] of items) {
+      const old = parts.get(key);
+      if (old?.html === html) continue;
+      const node = build(html);
+      parts.set(key, { html, node });
+      if (old) {
+        old.node.replaceWith(node);
+        changed?.(key, node, old.node);
+      } else {
+        root.append(node);
+        added?.(key, node);
+      }
+    }
+  }
+
+  function start(field) {
+    radius = field.radius;
+    const w = WIDE * (radius + 0.5) + 4;
+    const h = R * (1.5 * radius + 1);
+    box.innerHTML = `<svg viewBox="${f(-w)} ${f(-h - 20)} ${f(2 * w)} ${f(2 * h + 36)}">${DEFS}<g class="tiles"/><g class="over frames"/><g class="over things"/><g class="over raids"/><g class="over scores"/></svg>`;
+    layers = Object.fromEntries(['tiles', 'frames', 'things', 'raids', 'scores'].map((name) => [name, { node: box.querySelector(`.${name}`), parts: new Map() }]));
+    shown = new Map();
+  }
+
+  function paint(cells, players, { can = [], mine, label = () => '', chosen = null } = {}) {
+    const who = new Map(players.map((p) => [p.id, p]));
+    const picking = new Set(can);
+    const before = shown;
+    shown = new Map(cells.map((c) => [c.key, c]));
+    const list = cells.map((c) => ({ ...c, spot: at(c.key), p: who.get(c.owner) })).sort((a, b) => a.spot[1] - b.spot[1] || a.spot[0] - b.spot[0]);
+    const tile = (c) => {
+      const [x, y] = c.spot;
+      const colors = c.p ? PAINT[c.p.color] : MOSS;
+      const open = picking.has(c.key);
+      const dim = picking.size > 0 && !open && c.key !== chosen && c.owner !== mine;
+      return `<g class="tile${open ? ' can' : ''}" transform="translate(${f(x)} ${f(y)})" data-cell="${c.key}"${open ? ` role="button" tabindex="0" aria-label="${escape(label(c))}"` : ''}>
+      <path d="${FACE}" transform="translate(3 13)" fill="#0b1209" opacity=".35"/><path d="${FACE}" transform="translate(0 8)" fill="${colors[3]}"/><g class="move"><path d="${FACE}" fill="url(#fp${c.p?.color ?? 'm'})"/>${c.p?.shade ? `<path d="${FACE}" fill="${INK}" opacity="${SHADES[c.p.shade % SHADES.length]}"/>` : ''}<path d="${FACE}" fill="url(#fgrain)" opacity=".7"/>
+      <path d="${FACE}" fill="none" stroke="url(#fedge)" stroke-width="2"/><path d="${RIM}" fill="none" stroke="url(#fpit)" stroke-width="1.600"/></g>${c.castle && c.owner === mine ? `<path d="${RIM}" fill="none" stroke="#fff6cf" stroke-width="4.500"/>` : ''}${dim ? `<path d="${FACE}" fill="#0b1209" opacity=".45"/>` : ''}${open ? `<path class="glow" d="${FACE}"/>` : ''}</g>`;
+    };
+    const thing = (c) => {
+      const [x, y] = c.spot;
+      let art = '';
+      if (c.castle) art = `<g transform="translate(0 3)">${castle(c.p.color, c.towers)}<g transform="translate(0 17)">${token(c.p, 0.66)}</g></g>`;
+      else if (c.ruin) art = ruin(c.p.color);
+      else if (c.taken) art = banner(c.p.color, -8, 14);
+      else if (!c.p) art = sprig(c.key);
+      return `<g transform="translate(${f(x)} ${f(y)})"><g class="move">${art}</g></g>`;
+    };
+    // Новый цвет растекается по клетке поверх прежнего.
+    layer('tiles', list.map((c) => [c.key, tile(c)]), { changed: (key, node, old) => {
+      if (!before.size || before.get(key)?.owner === shown.get(key).owner) return;
+      const last = old.querySelector('.move');
+      node.firstChild.insertBefore(last, node.querySelector('.move'));
+      last.removeAttribute('class');
+      const spread = play(node, [{ transform: 'scale(0)' }, { transform: 'none' }], { duration: 500 });
+      if (spread) spread.onfinish = () => last.remove();
+      else last.remove();
+    } });
+    layer('things', list.map((c) => [c.key, thing(c)]), { changed: (key, node) => {
+      const [was, now] = [before.get(key), shown.get(key)];
+      if (was?.towers && was.towers !== now.towers) play(node, [0, -4, 4, -3, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 500 });
+      else if (now.taken && !was?.taken) play(node, [{ transform: 'translateY(-26px)', opacity: 0 }, { transform: 'none' }], { delay: 250 });
+    } });
+    layer('frames', chosen ? [[chosen, `<g transform="translate(${at(chosen).map(f).join(' ')})">${FRAME}</g>`]] : []);
+  }
+
+  const raidKey = (r) => `${r.by.id}:${r.to}`;
+  function showRaids(list, players) {
+    const who = new Map(players.map((p) => [p.id, p]));
+    const seen = {};
+    const raids = list.map((r) => {
+      const n = (seen[`${r.from}>${r.to}`] = (seen[`${r.from}>${r.to}`] ?? 0) + 1);
+      return { ...r, by: who.get(r.by), side: n % 2 ? 1 : -1 };
+    }).filter((r) => r.by && r.from);
+    layer('raids', raids.map((r) => [raidKey(r), arrow(r)]), { added: (key, node) => play(node, [{ transform: 'translateX(-22px)', opacity: 0 }, { transform: 'none', opacity: 1 }]) });
+  }
+
+  /** Бои идут по одному: счёт, потом исход на самой клетке. */
+  function showFights(field, players, options) {
+    const after = new Map(field.cells.map((c) => [c.key, c]));
+    let cells = new Map(shown);
+    showRaids(field.fights, players);
+    paint([...cells.values()], players, options);
+    const later = (ms, then) => timers.push(setTimeout(then, ms));
+    const scores = new Map();
+    field.fights.forEach((x, i) => {
+      const begin = FIGHT.start + i * FIGHT.step;
+      const raid = () => layers.raids.parts.get(`${x.by}:${x.to}`)?.node;
+      later(begin, () => {
+        scores.set(x.to, score(x, [field.sums[x.by] ?? 0, field.sums[x.owner] ?? 0]));
+        layer('scores', [...scores], { added: (key, node) => play(node, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 250 }), changed: (key, node) => play(node, [{ transform: 'scale(.6)' }, { transform: 'none' }], { duration: 250 }) });
+      });
+      later(begin + FIGHT.turn, () => {
+        const was = cells.get(x.to);
+        const next = new Map(cells);
+        if (x.fell) for (const [key, c] of cells) if (c.owner === x.owner) next.set(key, after.get(key));
+        if (x.won && !x.fell) next.set(x.to, x.castle ? { ...was, towers: Math.max(after.get(x.to).towers ?? 1, was.towers - 1) } : after.get(x.to));
+        cells = next;
+        paint([...cells.values()], players, options);
+        const node = raid();
+        if (x.won) node?.classList.add('gone');
+        else if (node) {
+          node.classList.add('lost');
+          const [gx, gy] = at(x.to);
+          const guard = build(`<g transform="translate(${f(gx)} ${f(gy - (x.castle ? 40 : 8))})"><g class="move">${SHIELD}</g></g>`);
+          layers.raids.node.append(guard);
+          layers.raids.parts.set(`guard:${x.by}`, { html: '', node: guard });
+          play(guard, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }]);
+        }
+      });
+    });
+    later(FIGHT.start + field.fights.length * FIGHT.step, () => paint(field.cells, players, options));
+  }
+
+  return {
+    node: box,
+    draw(field, players, options = {}) {
+      if (radius !== field.radius) start(field);
+      const now = field.fights.length ? field.turn.n : null;
+      if (now !== null && now === battle) return; // бои этого хода уже идут
+      timers.forEach(clearTimeout);
+      timers = [];
+      battle = now;
+      if (now !== null && shown.size) {
+        showFights(field, players, options);
+        return;
+      }
+      layer('scores', []);
+      paint(field.cells, players, options);
+      showRaids(field.raids, players);
+    },
   };
-  const thing = (c) => {
-    const [x, y] = c.spot;
-    let art = '';
-    if (c.castle) art = `<g transform="translate(0 3)">${castle(c.p.color, c.towers, changed.has(c.key))}<g transform="translate(0 17)">${token(c.p, 0.66)}</g></g>`;
-    else if (c.ruin) art = ruin(c.p.color);
-    else if (c.taken) art = banner(c.p.color, -8, 14);
-    else if (!c.p) art = sprig(c.key);
-    return art && `<g transform="translate(${f(x)} ${f(y)})"><g${fallen.has(c.key) ? ' class="crash"' : ''}>${art}</g></g>`;
-  };
-  const w = WIDE * (field.radius + 0.5) + 4;
-  const h = R * (1.5 * field.radius + 1);
-  const castles = new Set(field.cells.filter((c) => c.castle).map((c) => c.key));
-  return `<svg viewBox="${f(-w)} ${f(-h - 20)} ${f(2 * w)} ${f(2 * h + 36)}">${DEFS}${cells.map(tile).join('')}<g class="things">${cells.map(thing).join('')}${raids.map((r, i) => raid(r, i, field.fights.length > 0, castles.has(r.to))).join('')}</g></svg>`;
 }
 
 /** Замок отдельно от поля: для кнопки режима и подсказок. */

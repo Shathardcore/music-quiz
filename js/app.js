@@ -1,7 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
-import { fieldSvg } from './field.js';
+import { FIGHT, castleSvg, createField } from './field.js';
 import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
@@ -943,15 +943,22 @@ function hearts({ hearts: left, lost }, short = false) {
   }));
 }
 
-/** Полоска раундов, а в «Захвате» треков нынешнего хода. */
-function steps(n) {
-  const { track } = state.field ?? {};
-  const now = track ? (['aim', 'share', 'fight'].includes(state.phase) ? (state.phase === 'aim' ? 0 : track.of + 1) : track.n) : n;
-  return Array.from({ length: track ? track.of : state.settings.rounds }, (_, i) => (i < now - 1 ? 'past' : i === now - 1 ? 'now' : ''));
+/** Полоска раундов. */
+const steps = (n) => el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i')));
+
+/** «Захват»: из чего состоит ход и что идёт сейчас. */
+function turnSteps() {
+  const { track, sharing } = state.field;
+  const { phase } = state;
+  const at = { aim: 0, share: 2, fight: 2 }[phase] ?? 1;
+  const step = (name, i, ...more) => el(`span.step${i === at ? '.now' : i < at ? '.past' : ''}`, t(name), more);
+  return el('span.turnsteps', { 'aria-hidden': 'true' }, !sharing && step('stepAim', 0),
+    step('stepTracks', 1, at === 1 && el('b', `${track.n}/${track.of}`)), step(sharing ? 'stepShare' : 'stepFight', 2));
 }
 
 function turnCounter() {
   const { sharing, turn } = state.field;
+  if (state.phase === 'intro') return el('span.counter');
   return sharing ? el('span.counter', t('sharing')) : el('span.counter', el('span', t('war')), counter(turn.n, turn.of));
 }
 
@@ -961,7 +968,7 @@ function bar() {
   return el('header.bar',
     inGame ? (state.field ? turnCounter() : counter(n, !state.duel && state.settings.rounds)) : logoButton('button.brand', mark() + wordmark()),
     inGame && state.duel && hearts(self()),
-    inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, steps(n).map((name) => el(`i${name && `.${name}`}`))),
+    inGame && !state.duel && (state.field ? state.phase !== 'intro' && turnSteps() : steps(n)),
     inGame && el(state.duel ? 'span.modename.wide' : 'span.modename', modeName()),
     state.phase === 'lobby' && langSwitch(),
     canSetVolume && el('div.volume', volumeKnob(audio.volume, t('volume'), (v) => {
@@ -980,7 +987,7 @@ function render() {
     if (state.phase === 'loading') toastBox.textContent = '';
     if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0); // после таблицы внизу снова показываем вопрос
   }
-  ({ lobby, loading, play: round, reveal: round, aim: fieldStep, share: fieldStep, fight: fieldStep, final })[state.phase](fresh);
+  ({ lobby, loading, play: round, reveal: round, intro: fieldStep, aim: fieldStep, share: fieldStep, fight: fieldStep, final })[state.phase](fresh);
   fit(['lobby', 'final'].includes(state.phase) ? state.phase : 'game');
 }
 
@@ -1024,6 +1031,7 @@ function aboutMode(id) {
 
 function lobby(fresh) {
   if (fresh) {
+    arena = null;
     audio.pause();
     loadedFor = 0;
     app.replaceChildren(
@@ -1423,7 +1431,7 @@ const trackLines = (t) => el('div.track', el('b', t.title), el('span', credits(t
 
 function gameScreen(discNode, under, main) {
   if (state.field) {
-    const screen = el('section.campaign', el('div.fieldbox', { 'data-field': '' }), el('div.deck', discNode, under), el('div.main', main), el('div.seats', { 'data-board': '' }, chips()));
+    const screen = el('section.campaign', (arena ??= createField()).node, el('div.deck', discNode, under), el('div.main', main), el('div.seats', { 'data-board': '' }, chips()));
     screen.classList.toggle('playing', !audio.paused);
     screen.classList.toggle('revealed', state.phase === 'reveal');
     app.replaceChildren(bar(), screen);
@@ -1447,38 +1455,59 @@ function loading(fresh) {
 
 /** Карточки игроков: земля и сумма нынешнего мини-раунда. */
 function chips() {
-  const { seats, sums, lords } = state.field;
-  return [...state.players].filter((p) => seats.includes(p.id)).sort((a, b) => a.place - b.place).map((p) => {
+  const { seats, sums } = state.field;
+  if (!fighting()) settled = state; // пока идут бои, счёт и места прежние
+  const { players, field: { lords } } = settled?.field ? settled : state;
+  const { rival, raiders } = clash();
+  return players.map((p) => ({ ...p, online: state.players.find((q) => q.id === p.id)?.online, answered: state.players.find((q) => q.id === p.id)?.answered })).filter((p) => seats.includes(p.id)).sort((a, b) => a.place - b.place).map((p) => {
     const lord = state.players.find((q) => q.id === lords[p.id]);
     const node = el('div.seat', el('span.faces2', avatar(p), lord && avatar(lord)),
+      state.phase !== 'fight' && (p.id === rival ? swords('foe') : raiders.includes(p.id) && swords('raider')),
       el('span.who', el('span.nick', { title: p.name }, p.name), el('small', lord ? t('helps', { name: lord.name }) : p.online ? t('nSum', { n: sums[p.id] }) : t('offline'))),
       el('b.points', { title: t('land') }, String(p.score)));
     node.dataset.sum = sums[p.id];
     node.classList.toggle('me', p.id === state.me);
-    node.classList.toggle('done', state.phase === 'play' ? p.answered : state.phase === 'aim' && state.field.raids.some((x) => x.by === p.id));
+    node.classList.toggle('done', state.phase === 'play' ? p.answered : state.phase === 'aim' ? state.field.raids.some((x) => x.by === p.id) : state.field.ready.includes(p.id));
     node.classList.toggle('off', !p.online);
     return node;
   });
 }
 
-let fieldDrawn = ''; // повторная вставка того же рисунка запустила бы анимацию заново
+let arena = null; // поле одно на всю партию: экраны вокруг него меняются, а оно остаётся
+let settled = null; // состояние до боёв
+let fightsEnd = 0;
+const fighting = () => state.phase === 'fight' && performance.now() < fightsEnd;
+
+/** С кем сейчас решается спор: на кого напал игрок и кто напал на него. */
+function clash() {
+  const { raids, fights, cells } = state.field;
+  const list = raids.length ? raids : fights;
+  const owner = (r) => r.owner ?? cells.find((c) => c.key === r.to)?.owner;
+  const mine = list.find((r) => r.by === state.me);
+  return { rival: mine ? owner(mine) : null, raiders: list.filter((r) => owner(r) === state.me).map((r) => r.by) };
+}
+const nameOf = (id) => state.players.find((p) => p.id === id)?.name ?? '';
+
+/** Мечи: зелёные у того, на кого напал ты, красные у того, кто напал на тебя. */
+function swords(kind) {
+  const node = el(`span.swords.${kind}`, { role: 'img', 'aria-label': t(kind === 'foe' ? 'isTarget' : 'isRaider') });
+  node.innerHTML = '<svg viewBox="0 0 24 24"><g fill="none" stroke-linecap="round"><path class="edge" d="M5 4l12 12M19 4L7 16"/><path class="hilt" d="M13.500 19.500l6-6M10.500 19.500l-6-6M17.500 17.500l3 3M6.500 17.500l-3 3"/></g></svg>';
+  return node;
+}
+
 let opening; // таймер, который открывает раздел земли
 function showField() {
-  const box = app.querySelector('[data-field]');
-  if (!box) return;
-  const { field } = state;
+  if (!arena?.node.isConnected) return;
+  const { field, phase } = state;
   clearTimeout(opening);
   const waiting = performance.now() < fieldOpensAt;
   if (waiting) opening = setTimeout(showStep, fieldOpensAt - performance.now() + 20);
-  const svg = fieldSvg(field, state.players, { can: waiting ? [] : field.picking, mine: state.me, label: (c) => {
+  const focused = document.activeElement?.closest?.('[data-cell]')?.dataset.cell;
+  arena.draw(field, state.players, { can: waiting ? [] : field.picking, mine: state.me, chosen: phase === 'fight' ? null : field.raids.find((x) => x.by === state.me)?.to ?? null, label: (c) => {
     const owner = state.players.find((p) => p.id === c.owner);
     return owner ? t(c.castle ? 'castleOf' : 'landOf', { name: owner.name }) : t('freeLand');
   } });
-  if (box.firstChild && svg === fieldDrawn) return;
-  const focused = document.activeElement?.closest?.('[data-cell]')?.dataset.cell;
-  fieldDrawn = svg;
-  box.innerHTML = svg;
-  if (focused) box.querySelector(`[data-cell="${focused}"]`)?.focus();
+  if (focused) arena.node.querySelector(`[data-cell="${focused}"]`)?.focus();
 }
 let fieldOpensAt = 0;
 
@@ -1497,25 +1526,28 @@ app.addEventListener('keydown', tapCell);
 /** Что делать игроку сейчас или чем кончились его бои. */
 function fieldText() {
   const { field, phase, me } = state;
-  const name = (id) => state.players.find((p) => p.id === id)?.name ?? '';
+  if (phase === 'intro') return [t('howTo'), ''];
   if (phase === 'fight') {
+    if (fighting()) return [t('fighting'), ''];
     const lines = [];
     const fell = field.fights.filter((f) => f.fell);
-    for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: name(field.lords[me]) }) : t('castleFell', { name: name(f.owner), lord: name(field.lords[f.owner]) }));
+    for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(field.lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(field.lords[f.owner]) }));
     const mine = field.fights.find((f) => f.by === me);
     const lost = field.fights.filter((f) => f.owner === me && f.won && !f.fell && !f.castle).length;
-    const towers = field.fights.filter((f) => f.owner === me && f.won && !f.fell && f.castle).length;
     const held = field.fights.filter((f) => f.owner === me && !f.won).length;
     const home = fell.some((f) => f.owner === me);
-    if (towers && !home) lines.push(t('towerLost'));
+    const towersOf = (key) => field.cells.find((c) => c.key === key)?.towers;
+    const hit = field.fights.find((f) => f.owner === me && f.won && f.castle);
+    if (mine?.won && mine.castle && towersOf(mine.to)) lines.push(t('towersLeft', { n: towersOf(mine.to) }));
+    if (hit && !home) lines.push(t('yourTowersLeft', { n: towersOf(hit.to) }));
     if (lost) lines.push(t('landLost', { n: lost }));
     if (held) lines.push(t('raidHeld', { n: held }));
     return [home ? t('yourCastleFell') : mine ? t(mine.won ? (mine.castle ? (mine.fell ? 'castleTaken' : 'towerDown') : 'landTaken') : 'raidFailed') : t('fightOver'), lines.join('. ')];
   }
   if (isWatching(self())) return [t('watching'), ''];
   if (phase === 'aim') {
-    const raid = field.raids.find((x) => x.by === me);
-    if (raid) return [t('aimed'), t('canChange')];
+    const { rival } = clash();
+    if (rival) return [t('yourTarget', { name: nameOf(rival) }), t('canChange')];
     return field.picking.length ? [t('chooseTarget'), t('aimHint')] : [t('noTarget'), ''];
   }
   if (!field.left) return [t('shareDone'), ''];
@@ -1524,7 +1556,7 @@ function fieldText() {
 }
 
 function showStep() {
-  if (!['aim', 'share', 'fight'].includes(state?.phase) || !state.field) return;
+  if (!['intro', 'aim', 'share', 'fight'].includes(state?.phase) || !state.field) return;
   const [big, small] = fieldText();
   const box = app.querySelector('.campaign .verdict');
   if (!box) return;
@@ -1532,14 +1564,55 @@ function showStep() {
   showField();
 }
 
-/** Шаг без музыки: выбор цели, раздел земли или итог боёв. */
+/** Правила перед партией. */
+function howTo() {
+  const row = (art, title, about) => {
+    const pic = el('span.art3', { 'aria-hidden': 'true' });
+    pic.innerHTML = art;
+    return el('li', pic, el('span', el('b', t(title)), t(about)));
+  };
+  const note = '<svg viewBox="0 0 40 40"><path d="M15 30V9l17-4v21" fill="none" stroke="#a8cf62" stroke-width="3.500" stroke-linejoin="round"/><ellipse cx="11" cy="30" rx="5.500" ry="4.500" fill="#a8cf62"/><ellipse cx="28" cy="26" rx="5.500" ry="4.500" fill="#a8cf62"/></svg>';
+  return el('ul.howto', row(note, 'howSum', 'howSumAbout'), row(swords('foe').innerHTML, 'howRaid', 'howRaidAbout'), row(castleSvg(1), 'howCastle', 'howCastleAbout'),
+    el('li', el('button.btn', { type: 'button', 'data-ready': '', onclick: () => send({ type: 'tap', key: 'ready' }) }, t('understood'))));
+}
+
+/** Бои хода по порядку: у кого сумма больше, тот и победил. Строка открывается вместе с боем на поле. */
+function duels() {
+  const { fights, sums } = state.field;
+  const side = (id, won) => {
+    const p = state.players.find((q) => q.id === id);
+    return el(`span.side${won ? '.won' : ''}`, avatar(p), el('span.nick', p.name), el('b', String(sums[id] ?? 0)));
+  };
+  const left = performance.now() - (fightsEnd - fights.length * FIGHT.step);
+  return el(`ul.duels${fights.length > 4 ? '.many' : ''}`, fights.map((x, i) => {
+    const row = el('li', side(x.by, x.won), swords(x.won ? 'foe' : 'raider'), side(x.owner, !x.won));
+    row.classList.toggle('mine', [x.by, x.owner].includes(state.me));
+    row.style.animationDelay = `${i * FIGHT.step - left}ms`;
+    return row;
+  }));
+}
+
+/** Шаг без музыки: правила, выбор цели, раздел земли или бои. */
 function fieldStep(fresh) {
   const { field, phase } = state;
   if (fresh) {
     audio.pause();
     fieldOpensAt = phase === 'share' && field.waitMs ? performance.now() + field.waitMs : 0;
+    clearTimeout(fightTimer);
+    if (phase === 'fight') {
+      const passed = field.fullMs - field.leftMs; // вернувшийся посреди боёв видит их конец
+      const length = FIGHT.start + field.fights.length * FIGHT.step;
+      fightsEnd = passed < 1000 && length < field.fullMs ? performance.now() + length : 0;
+      fightTimer = setTimeout(() => {
+        if (state?.phase !== 'fight') return;
+        showStep();
+        app.querySelector('[data-board]').replaceChildren(...chips());
+        if (state.field.fights.some((x) => x.won)) buzz([20, 40, 20]);
+      }, Math.max(0, fightsEnd - performance.now()) + 20);
+    }
     const count = el('span.big', { 'aria-hidden': 'true' });
-    gameScreen(disc(phase === 'fight' ? drawing('span.big', letterG()) : count, phase === 'fight' ? null : countdownRing(field.leftMs, field.fullMs)), null, el('div.verdict', { 'aria-live': 'polite' }));
+    gameScreen(disc(phase === 'fight' ? drawing('span.big', letterG()) : count, phase === 'fight' ? null : countdownRing(field.leftMs, field.fullMs)), null,
+      [el('div.verdict', { 'aria-live': 'polite' }), phase === 'fight' ? duels() : phase === 'intro' && howTo()]);
     if (phase !== 'fight') {
       const end = performance.now() + field.leftMs;
       const update = () => {
@@ -1548,10 +1621,23 @@ function fieldStep(fresh) {
       };
       update();
       ticker = setInterval(update, 200);
-    } else if (field.fights.some((x) => x.won)) buzz([20, 40, 20]);
+    }
   }
   showStep();
+  const ready = app.querySelector('[data-ready]');
+  if (ready && (field.ready.includes(state.me) || isWatching(self()))) {
+    ready.disabled = true;
+    ready.textContent = t('waitOthers');
+  }
   app.querySelector('[data-board]').replaceChildren(...chips());
+}
+let fightTimer;
+
+/** Зачем сейчас угадывать: против кого бой или сколько будет земли. */
+function whyGuess() {
+  if (state.field.sharing) return t('sumForLand');
+  const { rival, raiders } = clash();
+  return [rival && t('yourTarget', { name: nameOf(rival) }), raiders.length && t('underAttack', { names: raiders.map(nameOf).join(', ') })].filter(Boolean).join('. ');
 }
 
 function verdict() {
@@ -1581,7 +1667,7 @@ function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
-  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular', higher: 'higherAsk' }[r.kind] ?? 'whatPlays'))];
+  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular', higher: 'higherAsk' }[r.kind] ?? 'whatPlays')), state.field && el('p', whyGuess())];
 }
 
 /** «Выше или ниже»: прошлый артист с числом фанатов и новый, у него число видно после ответа. */
@@ -1739,6 +1825,7 @@ function round(fresh) {
 
 function final(fresh) {
   if (!fresh) return;
+  arena = null;
   audio.pause();
   loadedFor = 0;
   if (state.solo) {

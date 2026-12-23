@@ -1,7 +1,7 @@
 import { aim, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
 
 const HEAD_START = 1500; // настолько каждый следующий по сумме начинает делить землю позже
-const TIMES = { aim: 12_000, cell: 3500, share: 4000, fight: 5000, eachFight: 500 };
+const TIMES = { aim: 12_000, cell: 3500, share: 4000, fight: 3700, eachFight: 1100, intro: 15_000 };
 const RANDOM = (list) => list[Math.floor(Math.random() * list.length)];
 
 /** Партия «Захвата» внутри комнаты. Ход: выбор целей (на войне), мини-раунд по треку от каждого, раздел или бои. */
@@ -14,7 +14,7 @@ export class Campaign {
     if (teams) order = shuffle([...new Set(Object.values(teams))]).flatMap((n) => order.filter((id) => teams[id] === n)); // замки команды стоят рядом
     this.data = {
       board: createBoard(order, teams),
-      stage: 'start', // start, aim, tracks, share, fight
+      stage: 'start', // start, intro, aim, tracks, share, fight
       perTurn: music.length,
       lineup: Array.from({ length: turnsFor(seats.length) }, () => shuffle(music)).flat(), // хозяин каждого трека партии
       sums: {},
@@ -38,6 +38,12 @@ export class Campaign {
   /** Следующий шаг партии. true: дальше не трек, комната ждёт игроков или закончила. */
   advance() {
     const { data, board, room } = this;
+    if (data.stage === 'start') { // правила в трёх строках, дальше когда все нажали «Понятно»
+      data.stage = 'intro';
+      this.ready = new Set();
+      this.show('intro', this.times.intro, () => room.nextRound(room.gameId));
+      return true;
+    }
     if (data.stage === 'tracks') {
       if (room.n < board.turn * data.perTurn) return false;
       if (isSharing(board)) {
@@ -139,7 +145,8 @@ export class Campaign {
   tap(p, key) {
     if (typeof key !== 'string' || !this.plays(p.id)) return;
     const { room, board } = this;
-    if (room.phase === 'share') {
+    if (room.phase === 'intro' && key === 'ready') this.ready.add(p.id);
+    else if (room.phase === 'share') {
       if (this.waitMs(p.id) > 150 || !claim(board, p.id, key)) return; // запас на задержку связи
       this.settle();
     } else if (room.phase !== 'aim' || !aim(board, p.id, key)) return;
@@ -152,6 +159,7 @@ export class Campaign {
     const { room, board } = this;
     const here = board.ids.filter((id) => room.players.get(id)?.send);
     if (!here.length) return;
+    if (room.phase === 'intro' && here.every((id) => this.ready.has(id))) room.nextRound(room.gameId);
     if (room.phase === 'share' && here.every((id) => !board.quota[id])) this.closeShare();
     if (room.phase === 'aim' && here.every((id) => board.aims[id] || !targets(board, id).length)) {
       this.endsAt = Math.min(this.endsAt, Date.now() + 1000);
@@ -191,9 +199,10 @@ export class Campaign {
       raids: phase === 'fight' ? [] : Object.entries(board.aims).map(raid),
       fights: phase === 'fight' ? board.fights.map((f) => ({ ...f, by: shown(f.by), owner: shown(f.owner) })) : [],
       picking: picking || [],
+      ready: phase === 'intro' ? [...this.ready].map(shown) : [],
       left: board.quota[p.id] ?? 0,
       waitMs: phase === 'share' && this.plays(p.id) ? this.waitMs(p.id) : 0,
-      leftMs: ['aim', 'share', 'fight'].includes(phase) ? Math.max(0, this.endsAt - Date.now()) : 0,
+      leftMs: ['intro', 'aim', 'share', 'fight'].includes(phase) ? Math.max(0, this.endsAt - Date.now()) : 0,
       fullMs: this.endsAt - this.startedAt || 0,
     };
   }
