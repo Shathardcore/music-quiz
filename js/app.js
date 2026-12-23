@@ -1119,7 +1119,7 @@ function lobby(fresh) {
     const table = tableNow();
     $('[data-wait]').hidden = false;
     $('[data-wait]').classList.toggle('counted', Boolean(table));
-    $('[data-wait]').textContent = t(table ? 'counted' : 'notCounted');
+    $('[data-wait]').textContent = t(table ? 'counted' : isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'notCounted');
     const mine = TABLES.filter(bestIn);
     $('[data-people]').replaceChildren(...mine.length
       ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', el('span', t(id)), bestIn(id).typed && typedMark()), el('b.points', String(bestIn(id).score))))
@@ -1151,11 +1151,14 @@ const recordScore = (score) => (isTyped() ? withBonus(score) : score);
 const isTypedBoard = (board) => board.includes('typed');
 const typedMark = () => el('small.typedmark', t('typed'));
 
+/** Другие варианты режима труднее или легче, в одну таблицу с обычным их не поставить. */
+const isOther = () => {
+  const { mode, twist, among } = state.settings;
+  return (mode === 'backwards' && twist !== 'reverse') || (mode === 'popular' && !isHigher() && among !== 2);
+};
 /** Таблица, в которую пойдёт партия с нынешними настройками, или null. */
 const tableNow = () => {
-  const { mode, twist, among } = state.settings;
-  if ((mode === 'backwards' && twist !== 'reverse') || (mode === 'popular' && !isHigher() && among !== 2)) return null;
-  return tableOf(recordKey(mode));
+  return isOther() ? null : tableOf(recordKey(state.settings.mode));
 };
 /** Лучший результат игрока в таблице: {score, typed} или undefined. */
 const bestIn = (table) => Object.entries(store.get('records2') ?? {}).filter(([board]) => tableOf(board) === table)
