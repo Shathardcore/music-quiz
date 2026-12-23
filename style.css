@@ -1177,10 +1177,10 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 /* «Чей голос»: варианты это фото, имена появляются на них после ответа */
 .answers.photos { grid-template-columns: 1fr 1fr; gap: 14px; }
 .photo { height: 176px; padding: 5px; }
-.photo img { position: absolute; inset: 5px; width: calc(100% - 10px); height: calc(100% - 10px); border-radius: 7px; object-fit: cover; object-position: 50% 25%; }
+.photo > img { position: absolute; inset: 5px; width: calc(100% - 10px); height: calc(100% - 10px); border-radius: 7px; object-fit: cover; object-position: 50% 25%; }
 .photo .key, .answer.photo:is(.right, .mine, .faded) .key { position: absolute; left: 12px; top: 12px; padding: 2px 9px; border-radius: 7px; background: #161f12cc; color: var(--cream); }
 .photo b { position: absolute; inset: auto 5px 5px; padding: 26px 12px 9px; border-radius: 0 0 7px 7px; background: linear-gradient(#161f1200, #161f12e0 55%); color: var(--cream); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.photo.faded img { filter: saturate(.35) brightness(.7); }
+.photo.faded > img { filter: saturate(.35) brightness(.7); }
 .stage .photo .picks { bottom: auto; top: -8px; }
 @media (max-width: 760px) and (orientation: portrait) { .answers.photos { gap: 12px; } .photo { height: 160px; } .photo .key { display: none; } }
 @media (max-height: 500px) and (orientation: landscape) { .answers.photos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; } .photo { height: 150px; } .photo b { font-size: .9rem; } }
