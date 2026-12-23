@@ -715,7 +715,7 @@ function hearts({ hearts: left, lost }, short = false) {
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
-  return el('header.bar',
+  return el(state.solo ? 'header.bar.alone' : 'header.bar',
     inGame ? counter(n, !state.duel && state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
     inGame && state.duel && hearts(self()),
     inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
@@ -903,6 +903,7 @@ function scoreCard() {
   const best = record(state.settings.mode);
   return el('div.scorecard',
     el('div', el('span', t('points')), el('b.big', String(me.score)), me.gained ? el('small.up', `+${me.gained}`) : null),
+    state.duel && hearts(me),
     el('dl',
       el('div', el('dt', t('multiplier')), el('dd', el('span.times', { 'data-x': me.next }, times(me.next)))),
       el('div', el('dt', t('guessed')), el('dd', `${me.stats.right}/${me.stats.total}`)),

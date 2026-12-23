@@ -379,6 +379,11 @@ dialog .btn { flex: 1 1 130px; }
 .scorecard > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
 .scorecard .big { font-size: 3.6rem; font-variant-numeric: tabular-nums; }
 .scorecard .up { color: var(--deep-green); font-weight: 700; font-size: 1.1rem; }
+/* В игре одному сердечки у счёта. Там, где карточка ниже вариантов, они остаются в шапке, чтобы их было видно. */
+.scorecard .hearts { gap: 8px; }
+.scorecard .hearts i { width: 36px; }
+.bar.alone .hearts { display: none; }
+.bar.alone .hearts i { width: 26px; }
 .scorecard dl { margin: 0; display: grid; gap: 10px; }
 .scorecard dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .scorecard dt { color: var(--ink-soft); }
@@ -406,6 +411,8 @@ dialog .btn { flex: 1 1 130px; }
   .board .rounds { display: none; }
   .stage { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); align-content: start; }
   .stage .boardbox { grid-column: 1 / -1; }
+  .scorecard .hearts { display: none; }
+  .bar.alone .hearts { display: inline-flex; }
 }
 @media (max-width: 760px) {
   #app { gap: 14px; padding-top: calc(8px + env(safe-area-inset-top)); }
