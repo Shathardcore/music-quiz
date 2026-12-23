@@ -24,6 +24,14 @@ const EXTRA = {
   beret: `<path d="M14 21C15 9 45 4 51 17c1 4-6 5-17 5s-18 3-20-1z" fill="#6d2b38"/><path d="M33 9l1-5" stroke="#6d2b38" stroke-width="2.500" stroke-linecap="round"/>`,
   leaf: `<path d="M33 18C31 9 38 4 46 5c0 8-5 13-13 13z" fill="#7aa845"/><path d="M33 18q5-7 9-9" fill="none" stroke="#3c5530" stroke-width="1.300"/>`,
   scarf: `<path d="M14 53q18 11 36 0l2 7q-20 10-40 0z" fill="#c4472f"/><path d="M41 57l8 1 1 9h-8z" fill="#a83822"/>`,
+  // костюм собаки: капюшон закрывает кошачьи ушки, сама мордочка видна в вырезе
+  dog: `<path fill-rule="evenodd" d="M32 3C51 3 60 17 60 35S50 66 32 66 4 53 4 35 13 3 32 3zM32 23.500c-13 0-20 7.500-20 17S20 57 32 57s20-7 20-16.500-7-17-20-17z" fill="#c98a48"/>
+    <path d="M32 23.500c-13 0-20 7.500-20 17S20 57 32 57s20-7 20-16.500-7-17-20-17z" fill="none" stroke="#f3dfba" stroke-width="2.500"/>
+    <path d="M17 6C7 7 1 19 2 33c.5 8 8 10 10.500 3C15 28 15 17 21 9c1-2-1-3.500-4-3zM47 6c10 1 16 13 15 27-.5 8-8 10-10.500 3C49 28 49 17 43 9c-1-2 1-3.500 4-3z" fill="#6b4124"/>
+    <ellipse cx="32" cy="17" rx="8" ry="5.500" fill="#f3dfba"/><ellipse cx="32" cy="14.500" rx="3.600" ry="2.500" fill="${INK}"/><path d="M32 17v2.500" stroke="${INK}" stroke-width="1.300" stroke-linecap="round"/>
+    <g fill="${INK}"><circle cx="24" cy="11" r="1.900"/><circle cx="40" cy="11" r="1.900"/></g>
+    <g fill="none" stroke="#747f85" stroke-width="2.600" stroke-linecap="round"><path d="M32 26.500v4M27 27.500l.7 3M37 27.500l-.7 3"/></g>
+    <g stroke="${INK}" stroke-opacity=".75" stroke-width="1.100" stroke-linecap="round"><path d="M18 45.500L6 43.500M18 48L7 50M46 45.500l12-2M46 48l11 2"/></g>`,
 };
 
 // шерсть, ушки изнутри, глаза, узор, аксессуар
@@ -40,6 +48,7 @@ const CATS = [
   ['#a9835f', '#e3b69c', ['round', '#b6d86c'], ['tabby', '#6f5138'], 'beret'],
   ['#f5efe2', '#f2b9b4', ['wink', '#9cc46a'], ['patch', '#57504b'], null],
   ['#7d8a72', '#d8b6ad', ['happy'], ['tabby', '#56634d'], 'phones'],
+  ['#a9b0b3', '#d9b8b8', ['round', '#a9d164'], null, 'dog'],
 ];
 
 export const CAT_COUNT = CATS.length;

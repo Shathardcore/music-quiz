@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
+import { CAT_COUNT } from '../js/cats.js';
 import { checkSongs, parseSongs, readText } from '../js/songlist.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { boardOf, boardsOf, createRecords, tableOf, unsent, withOldTyped } from '../js/records.js';
@@ -309,7 +310,8 @@ test('гость с любимыми артистами', async (t) => {
 
 test('аватарки только из списка или с серверов Spotify', () => {
   assert.equal(sanitizeAvatar(0), 0);
-  assert.equal(sanitizeAvatar(12), null);
+  assert.equal(sanitizeAvatar(CAT_COUNT - 1), CAT_COUNT - 1);
+  assert.equal(sanitizeAvatar(CAT_COUNT), null);
   assert.equal(sanitizeAvatar('https://i.scdn.co/image/abc'), 'https://i.scdn.co/image/abc');
   for (const bad of ['http://i.scdn.co/a', 'https://evil.com/i.scdn.co/', 'https://evilscdn.co/a', 'https://scdn.co.evil.com/a', 'javascript:1', {}, null]) assert.equal(sanitizeAvatar(bad), null);
 });
