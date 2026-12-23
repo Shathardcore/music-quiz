@@ -210,3 +210,58 @@ test('отрезанные от замка земли переходят том�
   const income = 2 * Object.values(b.cells).filter((c) => c.point === 'record').length;
   assert.equal(landScore(b, 'a') - before, 2 * (middle.length + 1) + income + b.gains.filter((g) => g.kind === 'goal').length * 8);
 });
+
+/** Поле по рисунку: буква на клетку, строки сверху вниз. Большие буквы: замки. at(строка, номер в строке) даёт ключ клетки. */
+function drawn(rows, teams) {
+  const b = createBoard(ids(rows.join('').replace(/[^A-Z]/g, '').length), teams);
+  const lines = {};
+  for (const k of Object.keys(b.cells)) (lines[k.split(',')[1]] ??= []).push(k);
+  const keys = Object.keys(lines).sort((x, y) => x - y).map((r) => lines[r].sort((x, y) => parseFloat(x) - parseFloat(y)));
+  rows.forEach((row, y) => row.split(' ').forEach((c, x) => {
+    const cell = b.cells[keys[y][x]];
+    cell.owner = c.toLowerCase();
+    assert.equal(Boolean(cell.castle), c !== c.toLowerCase(), 'замки на своих местах');
+  }));
+  return { b, at: (y, x) => keys[y][x] };
+}
+
+test('отрезанное получает отрезавший, даже если другой в том же ходу взял клетку рядом и отрезал его самого', () => {
+  const { b, at } = drawn(['A a', 'a a b b', 'a b b B', 'a c b b', 'C b']);
+  assert.deepEqual(slice(b, 'c', at(2, 0)), [at(3, 0)]);
+  b.aims = { c: at(2, 0), b: at(3, 1) };
+  war(b, { a: 0, b: 3, c: 2 });
+  assert.equal(b.cells[at(3, 1)].owner, 'b');
+  assert.equal(b.cells[at(3, 0)].owner, 'c');
+  assert.deepEqual(b.cuts, [{ by: 'c', owner: 'a', from: at(2, 0), keys: [at(3, 0)] }]);
+});
+
+test('отрезанное не достаётся тому, кто взял клетку рядом, но путь к замку не рвал', () => {
+  // Путь a к замку один, слева. Его рвёт c, а b забирает тупик с другой стороны.
+  const { b, at } = drawn(['A b', 'a b b b', 'a a b B', 'c a b b', 'C c']);
+  b.aims = { b: at(2, 1), c: at(2, 0) };
+  war(b, { a: 0, b: 3, c: 2 });
+  assert.deepEqual(b.cuts.map((c) => [c.by, c.keys]), [['c', [at(3, 1)]]]);
+});
+
+test('путь к замку разорвали вместе: отрезанное у того, у кого с ним больше границ', () => {
+  // Из угла к замку a два пути: слева и через середину. Поодиночке ни c, ни b его не отрезает.
+  const { b, at } = drawn(['A a', 'a a b b', 'a a b B', 'a a c b', 'C c']);
+  b.aims = { b: at(2, 1), c: at(2, 0) };
+  assert.deepEqual([slice(b, 'b', at(2, 1)), slice(b, 'c', at(2, 0))], [[], []]);
+  war(b, { a: 0, b: 2, c: 2 });
+  assert.equal(b.cuts.length, 1);
+  assert.equal(b.cuts[0].by, 'c');
+});
+
+test('команды: из двух союзников отрезанное получает тот, кто рвал путь', () => {
+  const teams = { a: 0, b: 1, c: 0, d: 1 };
+  const rows = ['a A b B b', 'a a b b', 'd a b b c', 'a c b c', 'd D d C c'];
+  const { b, at } = drawn(rows, teams);
+  b.aims = { b: at(3, 1), d: at(2, 1) };
+  war(b, { a: 0, b: 3, c: 0, d: 2 });
+  assert.deepEqual(b.cuts, [{ by: 'd', owner: 'a', from: at(2, 1), keys: [at(3, 0)] }]);
+
+  // Пока есть путь к замку союзника, земля не отрезана.
+  const linked = drawn(rows.with(3, 'a c c c'), teams);
+  assert.deepEqual(slice(linked.b, 'd', at(2, 1)), []);
+});
