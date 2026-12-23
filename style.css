@@ -23,6 +23,7 @@
   --wine: #6e2a38;
   --serif: 'Old Standard', Georgia, serif;
   --lift: 0 1px 1px #0b120966, 0 10px 22px -6px #0b1209a6;
+  --fit: 1;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -44,7 +45,9 @@ button { user-select: none; -webkit-user-select: none; cursor: pointer; border: 
 button:disabled { cursor: default; }
 :focus-visible { outline: 3px solid var(--ochre); outline-offset: 4px; }
 
-#app { max-width: 1320px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); min-height: 100dvh; display: flex; flex-direction: column; gap: 24px; }
+/* Масштаб всего интерфейса под размер окна, его считает fit() в app.js */
+#app, #toast, dialog { zoom: var(--fit); }
+#app { max-width: 1320px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); min-height: calc(100dvh / var(--fit)); display: flex; flex-direction: column; gap: 24px; }
 
 /* Клавиша: у неё есть толщина, при нажатии она уходит вниз на всю эту толщину */
 .btn, .like, .answer {
@@ -319,8 +322,8 @@ dialog .btn { flex: 1 1 130px; }
 .hearts .lost { animation: drop 1.1s .25s ease-in both; }
 @keyframes drop { 20% { transform: scale(1.35); opacity: 1; } to { transform: translateY(16px) rotate(28deg) scale(.7); opacity: 0; } }
 .hearts b { font: 700 1.1rem/1 var(--serif); }
-.bar .hearts { gap: 5px; min-width: 0; }
-.bar .hearts i { flex: 0 1 28px; min-width: 0; }
+.bar .hearts { display: none; gap: 5px; min-width: 0; }
+.bar .hearts i { flex: 0 1 26px; width: 26px; min-width: 0; }
 .bar .hearts path { fill: #d6485a; }
 .bar .hearts .gone path { fill: none; stroke: #efe7c680; }
 
@@ -379,11 +382,9 @@ dialog .btn { flex: 1 1 130px; }
 .scorecard > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
 .scorecard .big { font-size: 3.6rem; font-variant-numeric: tabular-nums; }
 .scorecard .up { color: var(--deep-green); font-weight: 700; font-size: 1.1rem; }
-/* В игре одному сердечки у счёта. Там, где карточка ниже вариантов, они остаются в шапке, чтобы их было видно. */
+/* Сердечки стоят в таблице или у счёта. Там, где карточка ниже вариантов, свои показывает шапка. */
 .scorecard .hearts { gap: 8px; }
 .scorecard .hearts i { width: 36px; }
-.bar.alone .hearts { display: none; }
-.bar.alone .hearts i { width: 26px; }
 .scorecard dl { margin: 0; display: grid; gap: 10px; }
 .scorecard dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .scorecard dt { color: var(--ink-soft); }
@@ -407,12 +408,23 @@ dialog .btn { flex: 1 1 130px; }
 #toast { position: fixed; z-index: 5; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px); background: var(--night); color: var(--cream); padding: 12px 18px; border-radius: 10px; box-shadow: var(--lift); }
 #toast:empty { display: none; }
 
+/* «Начать игру» видна без прокрутки, какой бы высоты ни было окно */
+@media (min-width: 761px) { [data-start] { position: sticky; bottom: 12px; z-index: 1; } }
+@media (min-width: 1181px) {
+  .switches { grid-template-columns: 1fr 1fr; }
+  #app:has(.lobby) { gap: 14px; }
+  .invite .big { font-size: 3.6rem; }
+  .panel:has([data-start]) { grid-template-columns: 1fr 1fr; gap: 12px 28px; }
+  .panel:has([data-start]) > :not(.pick) { grid-column: 1 / -1; }
+  .mode { min-height: 46px; padding-block: 6px; }
+}
 @media (max-width: 1180px) {
+  .home { grid-template-columns: minmax(0, 420px) minmax(0, 1fr); }
   .board .rounds { display: none; }
   .stage { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); align-content: start; }
   .stage .boardbox { grid-column: 1 / -1; }
   .scorecard .hearts { display: none; }
-  .bar.alone .hearts { display: inline-flex; }
+  .bar .hearts { display: inline-flex; }
 }
 @media (max-width: 760px) {
   #app { gap: 14px; padding-top: calc(8px + env(safe-area-inset-top)); }

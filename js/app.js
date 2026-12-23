@@ -88,6 +88,25 @@ async function settlePlayer() {
   await claim(playerId());
 }
 
+// ---------- размер ----------
+
+/** На большом экране интерфейс растёт вместе с окном, на низком ноутбуке чуть уменьшается. Телефоны не трогаем. */
+function fit() {
+  const { innerWidth: w, innerHeight: h } = window;
+  const touch = matchMedia('(pointer: coarse)').matches; // пальцу мельчить кнопки нельзя
+  const within = (min, max, value) => Math.min(max, Math.max(min, value));
+  const scale = w >= 1180 ? within(touch ? 1 : 0.88, 5, Math.min(w / 1360, h / 740)) : w > 760 ? within(1, 1.25, Math.min(w / 900, h / 1000)) : 1;
+  document.documentElement.style.setProperty('--fit', scale.toFixed(3));
+}
+fit();
+let fitted = innerWidth;
+addEventListener('resize', () => {
+  // Экранная клавиатура меняет только высоту, от неё интерфейс прыгать не должен.
+  if (innerWidth === fitted && matchMedia('(pointer: coarse)').matches) return;
+  fitted = innerWidth;
+  fit();
+});
+
 // ---------- звук ----------
 
 const audio = new Audio();
@@ -715,7 +734,7 @@ function hearts({ hearts: left, lost }, short = false) {
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
-  return el(state.solo ? 'header.bar.alone' : 'header.bar',
+  return el('header.bar',
     inGame ? counter(n, !state.duel && state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
     inGame && state.duel && hearts(self()),
     inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
