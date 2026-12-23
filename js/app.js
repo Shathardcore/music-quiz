@@ -624,9 +624,9 @@ function installHint() {
     await installEvent.userChoice;
     installEvent = null; // одно событие работает один раз
     renewInstall();
-  } }, t('install'));
+  } }, el('span', t('install')));
 }
-/** Кнопка есть и в шапке, и на вкладке музыки, видна одна из них. */
+/** Кнопок две: круглая в углу окна и обычная на телефоне. Видна одна из них. */
 function renewInstall() {
   for (const old of app.querySelectorAll('[data-install]')) old.replaceWith(installHint());
 }

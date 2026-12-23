@@ -91,7 +91,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .body > * { width: 100%; max-width: 420px; }
 .side { align-self: stretch; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 24px; min-width: 0; }
 .shelf { position: relative; display: grid; gap: 14px; }
-/* В окне кнопка установки стоит в шапке, на телефоне под панелями */
+/* В окне установка: круглая кнопка в углу, на телефоне обычная под панелями */
 .home [data-install] { display: none; }
 .home .lead { max-width: 34ch; font-size: 1.15rem; margin-top: 14px; }
 .form { display: grid; gap: 14px; }
@@ -104,13 +104,13 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .still { container-type: size; display: grid; place-items: center; }
 .pile { position: relative; width: min(100cqw, 106cqh, 600px); aspect-ratio: 1.1; }
 @container (max-height: 90px) { .pile { display: none; } }
-/* Рядом с панелями пластинка выезжает из-за них, как из конверта, кассета лежит на ней */
+/* Над панелями места по высоте мало: пластинка целиком во всю высоту, кассета лежит на её краю */
 @media (min-width: 761px) and (min-height: 501px) {
   .home:has(.shelf) .still { min-height: 170px; }
   .home:has(.shelf) .pile { width: 100%; height: 100%; aspect-ratio: auto; }
-  .home:has(.shelf) .pile > * { --disc: min(150cqh, 58cqw, 460px); }
-  .home:has(.shelf) .still .disc { width: var(--disc); left: calc(50% - var(--disc) * .34); top: auto; bottom: calc(var(--disc) * -.34 - 24px); }
-  .home:has(.shelf) .cassette { width: calc(var(--disc) * .74); left: calc(50% - var(--disc) * .8); bottom: 6%; }
+  .home:has(.shelf) .pile > * { --disc: min(100cqh, 48cqw, 340px); top: auto; right: auto; }
+  .home:has(.shelf) .still .disc { width: var(--disc); left: calc(50% - var(--disc) * .14); bottom: 0; }
+  .home:has(.shelf) .cassette { width: calc(var(--disc) * .98); left: calc(50% - var(--disc) * .84); bottom: calc(var(--disc) * .06); }
 }
 .still .disc { position: absolute; width: 74%; right: 0; top: 0; }
 .still .arm { display: none; }
@@ -131,6 +131,12 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   .home:has(.shelf) .body:has(.back) { grid-template-rows: auto 1fr; }
   .home:has(.shelf) .form { align-content: space-between; }
 }
+
+/* Подпись круглой кнопки появляется при наведении и с клавиатуры */
+.top [data-install] { position: fixed; z-index: 2; right: 20px; bottom: 20px; width: 50px; height: 50px; margin: 0; padding: 0; border-radius: 50%; }
+.top [data-install]::before { content: ''; position: absolute; inset: 13px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23efe7c6' stroke-width='2.600' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12M6.500 10l5.500 5.500L17.500 10M4 20.500h16'/%3E%3C/svg%3E") center / contain no-repeat; }
+.top [data-install] span { position: absolute; right: calc(100% + 12px); top: 50%; padding: 7px 13px; border-radius: 9px; background: var(--night); color: var(--cream); white-space: nowrap; box-shadow: var(--lift); opacity: 0; transform: translate(6px, -50%); transition: opacity .15s, transform .15s; pointer-events: none; }
+.top [data-install]:is(:hover, :focus-visible) span { opacity: 1; transform: translate(0, -50%); }
 
 /* Откуда музыка: у каждого сервиса своя панель с цветной кромкой */
 .musicbox { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -529,6 +535,8 @@ dialog .btn { flex: 1 1 130px; }
   .final:has(.tracks) > .boardbox { grid-column: 1 / -1; }
   .tracks { grid-row: 5; grid-column: 1 / -1 !important; }
 }
+/* Полей по бокам нет, поэтому место под круглую кнопку оставляем снизу */
+@media (max-aspect-ratio: 21/10) and (min-width: 761px) and (min-height: 501px) { #app:has(.top [data-install]:not([hidden])) { padding-bottom: 84px; } }
 /* Телефон: на экране одна часть, остальные на вкладках */
 @media (max-width: 760px), (max-height: 500px) {
   #app { gap: 10px; }
