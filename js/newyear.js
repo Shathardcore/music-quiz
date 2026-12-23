@@ -69,7 +69,7 @@ function snow() {
   // depth: 0 далеко (мелкая, медленная, бледная), 1 близко. Место хранится в долях окна и переживает его поворот.
   const create = () => {
     const depth = Math.random() ** 1.6;
-    return { x: Math.random(), y: Math.random(), size: 4 + depth * 9, speed: 16 + depth * 34, alpha: 0.35 + depth * 0.45, sway: 6 + Math.random() * 16, pace: 0.3 + Math.random() * 0.5, phase: Math.random() * 7 };
+    return { x: Math.random(), y: Math.random(), size: 4 + depth * 9, speed: 16 + depth * 34, alpha: 0.3 + depth * 0.35, sway: 6 + Math.random() * 16, pace: 0.3 + Math.random() * 0.5, phase: Math.random() * 7 };
   };
   const resize = () => {
     width = innerWidth;
