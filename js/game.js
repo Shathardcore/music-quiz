@@ -1,6 +1,7 @@
+import { Campaign } from './campaign.js';
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose'];
+export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose', 'conquest'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -19,6 +20,8 @@ const RANK_GAP = 60_000; // насколько самый популярный �
 const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
+
+const FIELD_REVEAL = 4500; // ответ в «Захвате» виден меньше: треков много
 
 const randomInt = (n) => Math.floor(Math.random() * n);
 
@@ -79,13 +82,16 @@ export function sanitizeArtists(raw) {
   return [...seen.values()].slice(0, MAX_ARTISTS);
 }
 
+/** Очередь берёт треки с конца: сначала те, что есть только у одного игрока. */
+const ownFirst = (list) => list.sort((a, b) => b.owners.length - a.owners.length);
+
 const catalogOf = (pool) => [...pool.values()].map(({ title, artist, artists }) => ({ title, artist, artists }));
 
 const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
 
 export class Room {
-  constructor(code, music, { loadMs = 6000, revealMs = 8000, backMs = 20_000, graceMs = 6000, solo = false, save = () => {} } = {}) {
-    Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
+  constructor(code, music, { loadMs = 6000, revealMs = 8000, backMs = 20_000, graceMs = 6000, fieldTimes = {}, solo = false, save = () => {} } = {}) {
+    Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, fieldTimes, solo, save });
     this.players = new Map();
     this.hostId = null;
     this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false };
@@ -101,6 +107,7 @@ export class Room {
     this.catalog = null; // режим «По памяти»: треки, из которых игроки выбирают ответ
     this.duel = false; // идёт дуэль на вылет, а в игре одному бесконечная игра
     this.spared = false; // все ошиблись на последнем сердечке, поэтому никто не выбыл
+    this.campaign = null; // партия «Захвата»
     this.waiting = null; // после возвращения ведущего: id игроков, которых ещё ждём
     this.touched = Date.now();
   }
@@ -109,15 +116,16 @@ export class Room {
 
   /** Всё, что нужно для продолжения после перезагрузки. Лайки игроки пришлют снова, пул сохраняется отдельно. */
   snapshot() {
-    const { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, waiting } = this;
+    const { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, waiting, campaign } = this;
     const players = [...this.players.values()].map(({ send, likes, ...p }) => ({ ...p, here: Boolean(send) || Boolean(waiting?.has(p.id)) }));
     const { prev = null, next } = this.round?.versus ?? {};
-    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, players, heard: this.heard, last: phase === 'reveal' ? next ?? null : prev };
+    return { settings, phase, total, duel, spared, notice, hostId, history, used, contenders, names, guests, players, campaign: campaign?.data ?? null, heard: this.heard, last: phase === 'reveal' ? next ?? null : prev };
   }
 
   /** Прерванный раунд играется заново с другим треком, когда вернутся те, кто был в игре. Первым входит ведущий. */
-  restore({ players, ...saved }, pool, host) {
+  restore({ players, campaign, ...saved }, pool, host) {
     Object.assign(this, saved);
+    this.campaign = campaign ? Campaign.restore(this, campaign, this.fieldTimes) : null;
     if (this.phase === 'lobby') players = [];
     this.players = new Map(players.map(({ here, ...p }) => [p.id, { ...p, likes: new Map(), send: null }]));
     this.n = this.history.length;
@@ -183,6 +191,7 @@ export class Room {
     this.pickHost();
     this.checkReady();
     this.checkAnswers();
+    this.campaign?.check();
     this.broadcast();
   }
 
@@ -192,6 +201,7 @@ export class Room {
 
   /** В дуэли отвечают только те, у кого остались сердечки. */
   active(p) {
+    if (this.campaign) return this.campaign.plays(p.id);
     return !this.duel || p.hearts > 0;
   }
 
@@ -228,7 +238,7 @@ export class Room {
         break;
       case 'settings':
         if (!host || this.phase !== 'lobby') return;
-        if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
+        if (MODES.includes(msg.mode) && !(this.solo && ['whose', 'conquest'].includes(msg.mode))) this.setMode(msg.mode);
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
         if ([2, 3, 4].includes(msg.among)) this.settings.among = msg.among;
@@ -260,10 +270,23 @@ export class Room {
       case 'answer':
         this.answer(p, msg);
         return;
+      case 'tap':
+        this.campaign?.tap(p, msg.key);
+        return;
       default:
         return;
     }
     this.broadcast();
+  }
+
+  /** В «Захвате» треков в несколько раз больше, поэтому по умолчанию они короче. Потом секунды возвращаются. */
+  setMode(mode) {
+    const { settings } = this;
+    if (mode === 'conquest' && settings.mode !== mode) {
+      this.usualSeconds = settings.seconds;
+      settings.seconds = 10;
+    } else if (mode !== 'conquest' && settings.mode === 'conquest') settings.seconds = this.usualSeconds ?? 20;
+    settings.mode = mode;
   }
 
   toLobby(notice = null) {
@@ -272,6 +295,7 @@ export class Room {
     this.phase = 'lobby';
     this.waiting = null;
     this.duel = false;
+    this.campaign = null;
     this.round = null;
     this.notice = notice;
     for (const p of [...this.players.values()]) if (!p.send) this.players.delete(p.id);
@@ -293,7 +317,7 @@ export class Room {
     }
     const gameId = ++this.gameId;
     clearTimeout(this.timer);
-    Object.assign(this, { phase: 'loading', round: null, n: 0, history: [], notice: null, duel: false });
+    Object.assign(this, { phase: 'loading', round: null, n: 0, history: [], notice: null, duel: false, campaign: null });
     this.save('pool', null); // пул прошлой игры к этой не относится
     this.broadcast();
     const lists = await Promise.all(artists.map((a) => this.music.artistTracks(a).catch(() => null)));
@@ -346,14 +370,16 @@ export class Room {
       this.toLobby({ key: 'needOwners', n: MIN_OWNERS });
       return;
     }
+    const field = this.settings.mode === 'conquest';
     const series = this.solo && this.isHigher(); // одна ошибка заканчивает серию, раунды не нужны
-    const duel = series || (this.settings.duel && this.settings.mode !== 'whose');
-    if (duel && !this.solo && this.online().length < 2) {
+    const duel = series || (this.settings.duel && !['whose', 'conquest'].includes(this.settings.mode));
+    if ((duel || field) && !this.solo && this.online().length < 2) {
       this.toLobby({ key: 'needRival' });
       return;
     }
     this.duel = duel;
-    this.total = duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
+    this.campaign = field ? new Campaign(this, { seats: this.online().map((p) => p.id), music: this.contenders, shuffle }, this.fieldTimes) : null;
+    this.total = field ? this.campaign.data.lineup.length : duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
     this.gameId++;
     this.n = 0;
     this.history = [];
@@ -361,6 +387,7 @@ export class Room {
     this.names = new Map([...this.players.values()].map((p) => [p.id, p.name]));
     this.guests = new Set([...this.players.values()].filter((p) => p.guest).map((p) => p.id));
     for (const p of this.players.values()) Object.assign(p, { score: 0, stats: newStats(), hearts: series ? 1 : duel ? this.settings.hearts : 0, outAt: 0, lost: false, excused: 0 });
+    this.campaign?.settle();
     this.catalog = this.settings.mode === 'typed' ? catalogOf(this.pool) : null;
     this.save('pool', this.pool);
     this.online().forEach((p) => this.sendCatalog(p));
@@ -374,7 +401,7 @@ export class Room {
   // ---------- выбор треков ----------
 
   /** Очередь по игрокам по кругу, чтобы тысяча чужих лайков не вытеснила твои двадцать. */
-  draw() {
+  draw(owner = null) {
     if (!this.queues) {
       const byOwner = new Map();
       for (const t of this.pool.values()) {
@@ -382,11 +409,12 @@ export class Room {
         if (this.settings.mode === 'whose' && t.owners.length >= this.contenders.length) continue; // лайкнули все
         for (const o of t.owners) byOwner.set(o, [...(byOwner.get(o) ?? []), t]);
       }
-      this.queues = shuffle([...byOwner.entries()].map(([owner, list]) => ({ owner, list: shuffle(list) })));
+      this.queues = shuffle([...byOwner.entries()].map(([owner, list]) => ({ owner, list: this.campaign ? ownFirst(shuffle(list)) : shuffle(list) })));
       this.drawn = new Set();
     }
     while (this.queues.length) {
-      const q = this.queues.shift();
+      const at = Math.max(0, this.queues.findIndex((q) => q.owner === owner && q.list.length));
+      const [q] = this.queues.splice(at, 1);
       const track = q.list.pop();
       if (!track) continue;
       this.queues.push(q);
@@ -399,8 +427,9 @@ export class Room {
 
   async prepare() {
     let recycled = false;
+    const owner = this.campaign?.data.lineup[this.n]; // в «Захвате» за ход звучит по треку каждого
     for (let attempt = 0; attempt < 15; attempt++) {
-      const pick = this.draw();
+      const pick = this.draw(attempt < 10 ? owner : null);
       if (!pick) {
         if (recycled) return null;
         recycled = true;
@@ -618,12 +647,18 @@ export class Room {
 
   // ---------- ход раунда ----------
 
+  finish(notice = null) {
+    this.phase = 'final';
+    this.round = null;
+    this.notice = notice;
+    this.broadcast();
+  }
+
   async nextRound(gameId) {
+    if (this.campaign?.advance()) return;
     const alive = [...this.players.values()].filter((p) => p.hearts > 0).length;
     if (this.n >= this.total || (this.duel && alive < (this.solo ? 1 : 2))) {
-      this.phase = 'final';
-      this.round = null;
-      this.broadcast();
+      this.finish(this.notice);
       return;
     }
     this.phase = 'loading';
@@ -632,11 +667,8 @@ export class Room {
     const round = await this.next;
     if (gameId !== this.gameId) return;
     if (!round) {
-      if (this.n > 0) {
-        this.phase = 'final';
-        this.notice = { key: 'shortGame' };
-        this.broadcast();
-      } else this.toLobby({ key: 'noClips' });
+      if (this.n > 0) this.finish({ key: 'shortGame' });
+      else this.toLobby({ key: 'noClips' });
       return;
     }
     this.n++;
@@ -714,7 +746,7 @@ export class Room {
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
     const { gameId } = this;
-    this.after(this.revealMs, () => this.nextRound(gameId));
+    this.after(this.campaign ? Math.min(this.revealMs, FIELD_REVEAL) : this.revealMs, () => this.nextRound(gameId));
     this.broadcast();
   }
 
@@ -770,9 +802,12 @@ export class Room {
     const s = p.stats;
     if (!bluffer) s.streak = a?.right ? s.streak + 1 : 0;
     p.base = bluffer ? bluff : (a?.points ?? 0);
-    p.multiplier = bluffer ? 1 : multiplier(s.streak);
+    p.multiplier = bluffer || this.campaign ? 1 : multiplier(s.streak);
     p.gained = Math.round(p.base * p.multiplier);
-    p.score += p.gained;
+    if (this.campaign) {
+      this.campaign.addPoints(p.id, p.gained); // счёт партии даёт земля
+      s.points = (s.points ?? 0) + p.gained;
+    } else p.score += p.gained;
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(bluffer ? 'own' : a?.right ? 'right' : a ? 'wrong' : 'none');
     if (bluffer) return;
@@ -784,6 +819,7 @@ export class Room {
   }
 
   places() {
+    if (this.campaign) return this.campaign.places();
     const list = [...this.players.values()];
     // В дуэли место решают сердечки, у выбывших то, как долго продержались, и только потом очки.
     const better = (a, b) => (this.duel ? a.hearts - b.hearts || a.outAt - b.outAt : 0) || a.score - b.score;
@@ -835,7 +871,7 @@ export class Room {
         gained: open ? (q.gained ?? 0) : null,
         base: open ? (q.base ?? 0) : null,
         multiplier: open ? (q.multiplier ?? 1) : null,
-        next: multiplier(q.stats.streak + 1), // множитель следующего верного ответа
+        next: this.campaign ? 1 : multiplier(q.stats.streak + 1), // множитель следующего верного ответа
         ms: open ? (r.answers.get(q.id)?.ms ?? null) : null,
         stats: {
           right: q.stats.right,
@@ -847,6 +883,7 @@ export class Room {
           move: open ? q.stats.move : 0,
         },
       })),
+      field: this.campaign?.view(p) ?? null,
       round: r && {
         audio: r.audio,
         clips: r.clips ?? null, // «Что популярнее»: отрывки всех вариантов по порядку

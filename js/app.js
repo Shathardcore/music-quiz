@@ -1,6 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
+import { fieldSvg } from './field.js';
 import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
@@ -14,10 +15,10 @@ import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose'];
-const NO_DUEL = ['whose']; // владелец лайка там не угадывает
+const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose', 'conquest'];
+const NO_DUEL = ['whose', 'conquest']; // владелец лайка там не угадывает, а у «Захвата» свои замки
 const NO_HARD = ['cover', 'popular', 'typed', 'whose']; // варианты там не песни одного артиста, хард не действует
-const SOLO_MODES = MODES.filter((id) => id !== 'whose');
+const SOLO_MODES = MODES.filter((id) => !['whose', 'conquest'].includes(id));
 const TOP_MODES = SOLO_MODES.flatMap((id) => (id === 'popular' ? [id, 'higher'] : id)); // у «Выше или ниже» своя таблица
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -928,7 +929,7 @@ function cassette() {
 }
 
 const self = () => state.players.find((p) => p.id === state.me);
-const isWatching = (p) => state.duel && !p.hearts && !p.lost; // выбыл в прошлых раундах или вошёл посреди дуэли
+const isWatching = (p) => (state.field ? !state.field.seats.includes(p.id) : state.duel && !p.hearts && !p.lost); // выбыл в прошлых раундах или вошёл посреди дуэли
 
 /** Сердечки дуэли. Только что потерянное отрывается и падает. В таблице больше трёх не помещается, там одно и число. */
 function hearts({ hearts: left, lost }, short = false) {
@@ -942,13 +943,25 @@ function hearts({ hearts: left, lost }, short = false) {
   }));
 }
 
+/** Полоска раундов, а в «Захвате» треков нынешнего хода. */
+function steps(n) {
+  const { track } = state.field ?? {};
+  const now = track ? (['aim', 'share', 'fight'].includes(state.phase) ? (state.phase === 'aim' ? 0 : track.of + 1) : track.n) : n;
+  return Array.from({ length: track ? track.of : state.settings.rounds }, (_, i) => (i < now - 1 ? 'past' : i === now - 1 ? 'now' : ''));
+}
+
+function turnCounter() {
+  const { sharing, turn } = state.field;
+  return sharing ? el('span.counter', t('sharing')) : el('span.counter', el('span', t('war')), counter(turn.n, turn.of));
+}
+
 function bar() {
   const inGame = !['lobby', 'final'].includes(state.phase);
   const n = Math.max(1, state.n);
   return el('header.bar',
-    inGame ? counter(n, !state.duel && state.settings.rounds) : logoButton('button.brand', mark() + wordmark()),
+    inGame ? (state.field ? turnCounter() : counter(n, !state.duel && state.settings.rounds)) : logoButton('button.brand', mark() + wordmark()),
     inGame && state.duel && hearts(self()),
-    inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, Array.from({ length: state.settings.rounds }, (_, i) => el(i < n - 1 ? 'i.past' : i === n - 1 ? 'i.now' : 'i'))),
+    inGame && !state.duel && el('span.steps', { 'aria-hidden': 'true' }, steps(n).map((name) => el(`i${name && `.${name}`}`))),
     inGame && el(state.duel ? 'span.modename.wide' : 'span.modename', modeName()),
     state.phase === 'lobby' && langSwitch(),
     canSetVolume && el('div.volume', volumeKnob(audio.volume, t('volume'), (v) => {
@@ -958,7 +971,7 @@ function bar() {
 }
 
 function render() {
-  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}`;
+  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}:${state.field?.turn.n}`;
   const fresh = key !== drawn;
   drawn = key;
   if (fresh) {
@@ -967,7 +980,7 @@ function render() {
     if (state.phase === 'loading') toastBox.textContent = '';
     if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0); // после таблицы внизу снова показываем вопрос
   }
-  ({ lobby, loading, play: round, reveal: round, final })[state.phase](fresh);
+  ({ lobby, loading, play: round, reveal: round, aim: fieldStep, share: fieldStep, fight: fieldStep, final })[state.phase](fresh);
   fit(['lobby', 'final'].includes(state.phase) ? state.phase : 'game');
 }
 
@@ -1069,7 +1082,7 @@ function lobby(fresh) {
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
-  $('[data-rounds]').hidden = isDuel(); // дуэль идёт, пока не останется один
+  $('[data-rounds]').hidden = isDuel() || state.settings.mode === 'conquest'; // дуэль идёт, пока не останется один
   $('[data-hearts]').hidden = !isDuel() || state.solo;
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
@@ -1264,8 +1277,7 @@ function sleeve({ picture, leftMs }, count) {
   return el('div.disc.sleeve', el('div.art', image), count);
 }
 
-function countdownRing(leftMs) {
-  const total = state.settings.seconds * 1000;
+function countdownRing(leftMs, total = state.settings.seconds * 1000) {
   const box = el('div');
   box.innerHTML = '<svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="16.5"/><circle class="left" cx="18" cy="18" r="16.5" pathLength="100"/></svg>';
   const left = box.querySelector('.left');
@@ -1324,7 +1336,13 @@ function scoreCard() {
     } }, t('endGame')));
 }
 
-const standings = () => (state.solo ? scoreCard() : board(false));
+const standings = () => (state.field ? chips() : state.solo ? scoreCard() : board(false));
+
+/** «Захват»: чей это помощник. */
+function helping(p) {
+  const lord = state.players.find((q) => q.id === state.field?.lords[p.id]);
+  return lord && t('helps', { name: lord.name });
+}
 
 /** Таблица игроков. В итогах добавляются среднее время, лучшая серия и отметки по раундам. */
 function board(full) {
@@ -1337,7 +1355,7 @@ function board(full) {
       const { stats } = p;
       const row = el('tr',
         el('td.place', String(p.place), moveMark(stats.move)),
-        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
+        el('th.name', { scope: 'row' }, el('div', avatar(p), el('span', full ? nameLines(p, helping(p)) : [el('span.nick', { title: p.name }, p.name), el('small', playerNote(p))], full && el('small.narrow', summary(stats))))),
         el('td', duel && !full ? hearts(p, true) : `${stats.right}/${stats.total}`),
         el('td', full ? (duel ? hearts(p, true) : String(stats.best)) : el('span.times', { 'data-x': p.next }, times(p.next))),
         full && el('td', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
@@ -1386,6 +1404,14 @@ function likeButton(track) {
 const trackLines = (t) => el('div.track', el('b', t.title), el('span', credits(t)));
 
 function gameScreen(discNode, under, main) {
+  if (state.field) {
+    const screen = el('section.campaign', el('div.fieldbox', { 'data-field': '' }), el('div.deck', discNode, under), el('div.main', main), el('div.seats', { 'data-board': '' }, chips()));
+    screen.classList.toggle('playing', !audio.paused);
+    screen.classList.toggle('revealed', state.phase === 'reveal');
+    app.replaceChildren(bar(), screen);
+    showField();
+    return;
+  }
   const stage = el('section.stage', el('div.deck', discNode, under), el('div.main', main), el('div.boardbox', { 'data-board': '' }, standings()));
   stage.classList.toggle('playing', !audio.paused);
   stage.classList.toggle('revealed', state.phase === 'reveal');
@@ -1397,6 +1423,117 @@ function loading(fresh) {
   if (fresh && state.round === null) tick({ pitch: 700, body: 90, level: 1.4 }); // пластинка легла на диск
   if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', t('loadingRound')), el('p', { 'data-waiting': '' })));
   app.querySelector('[data-waiting]').textContent = state.waiting?.length ? t('waitingFor', { names: state.waiting.join(', ') }) : '';
+}
+
+// ---------- «Захват» ----------
+
+/** Карточки игроков: земля и сумма нынешнего мини-раунда. */
+function chips() {
+  const { seats, sums, lords } = state.field;
+  return [...state.players].filter((p) => seats.includes(p.id)).sort((a, b) => a.place - b.place).map((p) => {
+    const lord = state.players.find((q) => q.id === lords[p.id]);
+    const node = el('div.seat', el('span.faces2', avatar(p), lord && avatar(lord)),
+      el('span.who', el('span.nick', { title: p.name }, p.name), el('small', lord ? t('helps', { name: lord.name }) : p.online ? t('nSum', { n: sums[p.id] }) : t('offline'))),
+      el('b.points', { title: t('land') }, String(p.score)));
+    node.dataset.sum = sums[p.id];
+    node.classList.toggle('me', p.id === state.me);
+    node.classList.toggle('done', state.phase === 'play' ? p.answered : state.phase === 'aim' && state.field.raids.some((x) => x.by === p.id));
+    node.classList.toggle('off', !p.online);
+    return node;
+  });
+}
+
+let fieldDrawn = ''; // повторная вставка того же рисунка запустила бы анимацию заново
+let opening; // таймер, который открывает раздел земли
+function showField() {
+  const box = app.querySelector('[data-field]');
+  if (!box) return;
+  const { field } = state;
+  clearTimeout(opening);
+  const waiting = performance.now() < fieldOpensAt;
+  if (waiting) opening = setTimeout(showStep, fieldOpensAt - performance.now() + 20);
+  const svg = fieldSvg(field, state.players, { can: waiting ? [] : field.picking, mine: state.me, label: (c) => {
+    const owner = state.players.find((p) => p.id === c.owner);
+    return owner ? t(c.castle ? 'castleOf' : 'landOf', { name: owner.name }) : t('freeLand');
+  } });
+  if (box.firstChild && svg === fieldDrawn) return;
+  const focused = document.activeElement?.closest?.('[data-cell]')?.dataset.cell;
+  fieldDrawn = svg;
+  box.innerHTML = svg;
+  if (focused) box.querySelector(`[data-cell="${focused}"]`)?.focus();
+}
+let fieldOpensAt = 0;
+
+function tapCell(e) {
+  if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+  const cell = e.target.closest?.('.tile.can');
+  if (!cell) return;
+  e.preventDefault();
+  tick();
+  buzz(12);
+  send({ type: 'tap', key: cell.dataset.cell });
+}
+app.addEventListener('click', tapCell);
+app.addEventListener('keydown', tapCell);
+
+/** Что делать игроку сейчас или чем кончились его бои. */
+function fieldText() {
+  const { field, phase, me } = state;
+  const name = (id) => state.players.find((p) => p.id === id)?.name ?? '';
+  if (phase === 'fight') {
+    const lines = [];
+    const fell = field.fights.filter((f) => f.fell);
+    for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: name(field.lords[me]) }) : t('castleFell', { name: name(f.owner), lord: name(field.lords[f.owner]) }));
+    const mine = field.fights.find((f) => f.by === me);
+    const lost = field.fights.filter((f) => f.owner === me && f.won && !f.fell && !f.castle).length;
+    const towers = field.fights.filter((f) => f.owner === me && f.won && !f.fell && f.castle).length;
+    const held = field.fights.filter((f) => f.owner === me && !f.won).length;
+    const home = fell.some((f) => f.owner === me);
+    if (towers && !home) lines.push(t('towerLost'));
+    if (lost) lines.push(t('landLost', { n: lost }));
+    if (held) lines.push(t('raidHeld', { n: held }));
+    return [home ? t('yourCastleFell') : mine ? t(mine.won ? (mine.castle ? (mine.fell ? 'castleTaken' : 'towerDown') : 'landTaken') : 'raidFailed') : t('fightOver'), lines.join('. ')];
+  }
+  if (isWatching(self())) return [t('watching'), ''];
+  if (phase === 'aim') {
+    const raid = field.raids.find((x) => x.by === me);
+    if (raid) return [t('aimed'), t('canChange')];
+    return field.picking.length ? [t('chooseTarget'), t('aimHint')] : [t('noTarget'), ''];
+  }
+  if (!field.left) return [t('shareDone'), ''];
+  const wait = Math.ceil((fieldOpensAt - performance.now()) / 1000);
+  return [wait > 0 ? t('shareSoon', { n: wait }) : t('takeLand', { n: field.left }), wait > 0 ? t('shareHint') : ''];
+}
+
+function showStep() {
+  if (!['aim', 'share', 'fight'].includes(state?.phase) || !state.field) return;
+  const [big, small] = fieldText();
+  const box = app.querySelector('.campaign .verdict');
+  if (!box) return;
+  box.replaceChildren(el('p.big', big), el('p', small));
+  showField();
+}
+
+/** Шаг без музыки: выбор цели, раздел земли или итог боёв. */
+function fieldStep(fresh) {
+  const { field, phase } = state;
+  if (fresh) {
+    audio.pause();
+    fieldOpensAt = phase === 'share' && field.waitMs ? performance.now() + field.waitMs : 0;
+    const count = el('span.big', { 'aria-hidden': 'true' });
+    gameScreen(disc(phase === 'fight' ? drawing('span.big', letterG()) : count, phase === 'fight' ? null : countdownRing(field.leftMs, field.fullMs)), null, el('div.verdict', { 'aria-live': 'polite' }));
+    if (phase !== 'fight') {
+      const end = performance.now() + field.leftMs;
+      const update = () => {
+        count.textContent = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+        if (performance.now() < fieldOpensAt + 300) showStep();
+      };
+      update();
+      ticker = setInterval(update, 200);
+    } else if (field.fights.some((x) => x.won)) buzz([20, 40, 20]);
+  }
+  showStep();
+  app.querySelector('[data-board]').replaceChildren(...chips());
 }
 
 function verdict() {
@@ -1579,7 +1716,7 @@ function round(fresh) {
     const picks = (state.solo ? [] : r.picks?.[i] ?? []).map((id) => state.players.find((p) => p.id === id)).filter(Boolean);
     b.querySelector('.picks').replaceChildren(...picks.map((p) => el('span.pick-chip', avatar(p), el('span', p.name))));
   });
-  app.querySelector('[data-board]').replaceChildren(standings());
+  app.querySelector('[data-board]').replaceChildren(...[standings()].flat());
 }
 
 function final(fresh) {
