@@ -344,6 +344,7 @@ const TEXT = {
   inYourLikes: ['В лайках', 'У лайках', 'Liked'],
   likeFailed: ['Лайк не сохранился', 'Лайк не зберігся', 'The like was not saved'],
   next: ['Дальше', 'Далі', 'Next'],
+  space: ['Пробел', 'Пробіл', 'Space'],
   toResults: ['К итогам', 'До підсумків', 'See results'],
   endGame: ['Закончить игру', 'Завершити гру', 'End game'],
   // таблица

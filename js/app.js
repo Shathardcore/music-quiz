@@ -2188,11 +2188,13 @@ function typingBox() {
 }
 
 const nextRound = () => send({ type: 'next', n: state.n });
+let shownAt = 0; // когда открылся ответ
 
 function round(fresh) {
   const r = state.round;
   const playing = state.phase === 'play';
   if (fresh) {
+    if (!playing) shownAt = performance.now();
     const track = r.answer ?? r.about;
     const count = el('span.big', { 'aria-hidden': 'true' });
     const label = playing ? count : track.cover ? el('img', { src: track.cover, alt: '' }) : el('span.big', '♪');
@@ -2205,7 +2207,7 @@ function round(fresh) {
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
         state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.kind === 'voice' ? 'div.answers.photos' : r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
-        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
+        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), el('kbd', { 'aria-hidden': 'true' }, t('space'))),
       ]);
     if (playing) {
       const end = performance.now() + r.leftMs;
@@ -2329,9 +2331,23 @@ function soloFinal() {
   showPage();
 }
 
-// Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
+// Кнопку, на которую перешли клавишей Tab, пробел и Enter нажимают как обычно. После мыши фокус случайный.
+let tabbed = false;
+addEventListener('pointerdown', () => (tabbed = false), true);
+let taken = false; // пробел уже сработал, и браузер не должен нажать им кнопку в фокусе
+addEventListener('keyup', (e) => {
+  if (taken && e.key === ' ') e.preventDefault();
+  taken = false;
+}, true);
+
+// Цифры 1–8 отвечают с клавиатуры, пробел и Enter в игре одному переходят к следующему раунду.
 addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.repeat && state?.solo && state.phase === 'reveal' && !e.target.closest?.('button')) {
+  if (e.key === 'Tab') tabbed = true;
+  if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.metaKey && !e.altKey && state?.solo && state.phase === 'reveal' && !document.querySelector('dialog[open]')) {
+    if (tabbed && e.target.closest?.('button, a') && !e.target.matches('[aria-keyshortcuts]')) return;
+    e.preventDefault();
+    taken = true;
+    if (e.repeat || performance.now() - shownAt < 500) return; // нажали ещё для ответа
     tick();
     nextRound();
     return;
