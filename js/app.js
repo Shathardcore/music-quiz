@@ -1187,6 +1187,14 @@ function home() {
     else if (seat && seat.code === code.value.trim().toUpperCase()) comeBack({ ...seat, name: name.value.trim() });
     else enter(guest, name.value.trim(), code.value.trim().toUpperCase());
   };
+  // Без приглашения главная кнопка формы создаёт комнату, поэтому Enter у введённого кода обрабатываем сами.
+  for (const input of [name, code]) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || (input === name && !code.value.trim())) return;
+      e.preventDefault();
+      if (!e.repeat) go(false);
+    });
+  }
   const join = el('button.btn', { type: invited ? 'submit' : 'button', onclick: (e) => { e.preventDefault(); go(false); } }, t('join'));
   if (!invited || seat) join.classList.add('quiet');
   const create = el(calm ? 'button.btn.quiet' : 'button.btn', { type: invited ? 'button' : 'submit', onclick: (e) => { e.preventDefault(); go(true); } }, t('createRoom'));

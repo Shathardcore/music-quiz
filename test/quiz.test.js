@@ -1008,3 +1008,35 @@ test('профиль гостя: код и содержимое туда и об
   for (const bad of [null, {}, [], { artists: 5, songs: { found: [[1, 2], 'x', null], wait: [[['a']], 7] } }]) assert.equal(open(bad), null);
   assert.equal(open({ artists: [{ id: 1, name: 'a', picture: 'https://evil.com/dzcdn.net/' }] }).visitor.artists[0].picture, null);
 });
+
+test('чей трек следующий, не угадать, но за партию всем достаётся примерно поровну', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const sequences = new Set();
+  let repeats = 0;
+  let newcomers = 0;
+  const games = 400;
+  for (let g = 0; g < games; g++) {
+    const room = new Room('TESTS', fakeMusic);
+    room.settings.mode = 'whose';
+    room.contenders = ids;
+    room.pool = new Map(ids.flatMap((id, i) => tracks(id, i === 0 ? 1000 : 20).map((x) => [`${id}${x.title}`, { ...x, key: `${id}${x.title}`, owners: [id] }])));
+    const order = Array.from({ length: 20 }, () => room.draw().owner);
+    for (const id of ids) assert.ok(order.filter((x) => x === id).length >= 2);
+    const shares = ids.map((id) => order.filter((x) => x === id).length);
+    assert.ok(Math.max(...shares) - Math.min(...shares) <= 7);
+    sequences.add(order.slice(0, 8).join(''));
+    repeats += order.filter((x, i) => i && x === order[i - 1]).length;
+    newcomers += new Set(order.slice(0, 3)).size === 3 && !order.slice(0, 3).includes(order[3]); // по кругу было бы всегда
+  }
+  assert.ok(sequences.size > games * 0.8);
+  assert.ok(repeats > games * 1.5);
+  assert.ok(newcomers < games * 0.4);
+});
+
+test('после конца треков очередь пустая, а игрок без треков не мешает', () => {
+  const room = new Room('TESTS', fakeMusic);
+  room.contenders = ['a', 'b'];
+  room.pool = new Map([...tracks('a', 3), ...tracks('b', 1)].map((x) => [x.title, { ...x, key: x.title, owners: [x.title[0]] }]));
+  assert.equal(new Set(Array.from({ length: 4 }, () => room.draw().track.key)).size, 4);
+  assert.equal(room.draw(), null);
+});

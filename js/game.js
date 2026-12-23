@@ -101,6 +101,7 @@ export class Room {
     this.settings = { mode: 'liked', typed: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2, higher: false, teams: 0 };
     this.phase = 'lobby';
     this.used = new Set();
+    this.turns = new Map(); // сколько треков уже взято от каждого игрока или артиста
     this.last = null; // «Выше или ниже»: артист, с которым сравнивают следующего
     this.heard = new Set(); // и артисты, которые там уже были
     this.round = null;
@@ -449,13 +450,22 @@ export class Room {
     this.last = null;
     this.heard.clear();
     this.queues = null;
+    this.turns.clear();
     this.next = this.prepare();
     this.nextRound(this.gameId);
   }
 
   // ---------- выбор треков ----------
 
-  /** Очередь по игрокам по кругу, чтобы тысяча чужих лайков не вытеснила твои двадцать. */
+  /** Чей трек следующий. Тысяча чужих лайков не вытесняет твои двадцать, но порядок не угадать. */
+  pickQueue() {
+    const queues = this.queues.filter((q) => q.list.length);
+    const least = Math.min(...queues.map((q) => this.turns.get(q.owner) ?? 0));
+    const weight = (q) => 0.5 ** ((this.turns.get(q.owner) ?? 0) - least); // каждый лишний трек вдвое снижает шанс
+    let at = Math.random() * queues.reduce((sum, q) => sum + weight(q), 0);
+    return queues.find((q) => (at -= weight(q)) < 0) ?? queues.at(-1);
+  }
+
   draw(owner = null) {
     if (!this.queues) {
       const byOwner = new Map();
@@ -464,20 +474,18 @@ export class Room {
         if (this.settings.mode === 'whose' && t.owners.length >= this.contenders.length) continue; // лайкнули все
         for (const o of t.owners) byOwner.set(o, [...(byOwner.get(o) ?? []), t]);
       }
-      this.queues = shuffle([...byOwner.entries()].map(([owner, list]) => ({ owner, list: this.campaign ? ownFirst(shuffle(list)) : shuffle(list) })));
+      this.queues = [...byOwner.entries()].map(([owner, list]) => ({ owner, list: this.campaign ? ownFirst(shuffle(list)) : shuffle(list) }));
       this.drawn = new Set();
     }
-    while (this.queues.length) {
-      const at = Math.max(0, this.queues.findIndex((q) => q.owner === owner && q.list.length));
-      const [q] = this.queues.splice(at, 1);
+    for (;;) {
+      const q = this.queues.find((x) => x.owner === owner && x.list.length) ?? this.pickQueue();
+      if (!q) return null;
       const track = q.list.pop();
-      if (!track) continue;
-      this.queues.push(q);
       if (this.drawn.has(track.key)) continue;
       this.drawn.add(track.key);
+      this.turns.set(q.owner, (this.turns.get(q.owner) ?? 0) + 1);
       return { track, owner: q.owner };
     }
-    return null;
   }
 
   /** owner: в «Захвате» за ход звучит по треку каждого. */
