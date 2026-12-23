@@ -54,10 +54,10 @@ function logoButton(spec, svg) {
 }
 
 let toastTimer;
-function toast(text, stay = false) {
+function toast(text, stay = false, ms = 4500) {
   toastBox.textContent = text;
   clearTimeout(toastTimer);
-  if (!stay) toastTimer = setTimeout(() => (toastBox.textContent = ''), 4500);
+  if (!stay) toastTimer = setTimeout(() => (toastBox.textContent = ''), ms);
 }
 
 const store = {
@@ -467,13 +467,13 @@ function secretDisc() {
 /** music: панели сервисов. На большом экране они справа под пластинкой, на телефоне на своей вкладке. */
 function intro(content, music) {
   clearInterval(ticker);
-  app.replaceChildren(el('header.bar.top', langSwitch()), el('section.home',
+  app.replaceChildren(el('header.bar.top', installHint(), langSwitch()), el('section.home',
     el('div.stack',
       el('div.title', el('h1', logoButton('button.logo', wordmark(true))), el('p.lead', t('lead'))),
       music && pager('home', { game: t('game'), music: t('music') }),
       el('div.body', { 'data-page': 'game' }, content)),
     el('div.side',
-      el('div.still', { 'aria-hidden': 'true', 'data-page': 'game' }, el('div.pile', secretDisc(), cassette())),
+      el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), cassette())),
       music && el('div.shelf', { 'data-page': 'music' }, music))));
   showPage();
   fit('home');
@@ -607,28 +607,28 @@ const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platf
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   installEvent = e;
-  app.querySelector('[data-install]')?.replaceWith(installHint());
+  renewInstall();
 });
 addEventListener('appinstalled', () => {
   installEvent = null;
-  app.querySelector('[data-install]')?.replaceWith(installHint());
+  renewInstall();
 });
 
 function installHint() {
-  const box = el('div', { 'data-install': '', hidden: installed || (!installEvent && !isApple) });
-  if (box.hidden) return box;
-  const steps = el('p.notice', { hidden: true }, t('installSteps'));
-  box.append(el('button.btn.quiet.small', { type: 'button', onclick: async () => {
+  return el('button.btn.quiet.small', { type: 'button', 'data-install': '', hidden: installed || (!installEvent && !isApple), onclick: async () => {
     if (!installEvent) {
-      steps.hidden = !steps.hidden;
+      toast(t('installSteps'), false, 12_000);
       return;
     }
     installEvent.prompt();
     await installEvent.userChoice;
     installEvent = null; // одно событие работает один раз
-    box.replaceWith(installHint());
-  } }, t('install')), steps);
-  return box;
+    renewInstall();
+  } }, t('install'));
+}
+/** Кнопка есть и в шапке, и на вкладке музыки, видна одна из них. */
+function renewInstall() {
+  for (const old of app.querySelectorAll('[data-install]')) old.replaceWith(installHint());
 }
 
 async function callback(fromGoogle) {
