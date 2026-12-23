@@ -203,6 +203,7 @@ export function createMusic() {
 
   /** Песня из списка гостя. pairs: варианты [часть, часть], исполнитель может стоять с любой стороны. */
   async function findSong(pairs) {
+    pairs = pairs.map((pair) => pair.map((s) => s.replace(/,(?=[^\s\d])/g, ', '))); // «The Weeknd,Daft Punk»
     const lead = (s) => s.split(/\s*(?:,|;|&|\bfeat\b|\bft\b|\/)/i)[0].trim() || s;
     const tries = pairs.map((pair) => pair.map(cleanTitle));
     const queries = new Set([tries[0].join(' '), tries[0].map(lead).join(' ')]);

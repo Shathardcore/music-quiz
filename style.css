@@ -191,11 +191,25 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 .guest .kinds button { flex: 1; min-width: 0; font: 700 1rem/1.05 'PT Sans', sans-serif; }
 .pages { display: grid; }
 .page { grid-area: 1 / 1; min-width: 0; display: grid; align-content: start; gap: 12px; }
-:is(.page, .status .btn).gone { visibility: hidden; }
+.page.gone { visibility: hidden; }
 .guest textarea { display: block; width: 100%; padding: 10px 16px; border: 0; border-radius: 10px; resize: none; background: var(--paper); color: var(--ink); font: 500 max(1em, calc(16px / var(--fit)))/1.35 'PT Sans', sans-serif; box-shadow: inset 0 3px 7px #1a241480, inset 0 0 0 1px #1a241433, 0 1px 0 #ffffff33; }
-.status { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-variant-numeric: tabular-nums; }
-.hint { min-height: 4.2em; font-size: .95rem; line-height: 1.4; }
-.sites { display: flex; flex-wrap: wrap; gap: 8px; }
+.listhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.listhead + textarea { margin-top: -4px; }
+[data-songs] { font-variant-numeric: tabular-nums; }
+.page > [data-songs] { min-height: 1.4em; margin-top: -4px; font-size: .95rem; line-height: 1.4; }
+.takefrom { display: grid; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #161f1299; }
+.takefrom .seg button { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 4px 6px; font: 700 .92rem/1.05 'PT Sans', sans-serif; }
+.brands { flex: 1; max-width: 230px; }
+.takefrom .brands button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px; }
+.brands svg { width: 24px; height: 24px; flex: none; }
+.takefrom ol { margin: 0; padding-left: 1.4em; font-size: .95rem; line-height: 1.45; }
+.takefrom .btn { justify-content: center; }
+
+@media (max-height: 620px) {
+  .guest textarea { height: calc(2lh + 20px); }
+  .page { gap: 7px; }
+  .takefrom { gap: 7px; padding-block: 8px; }
+}
 
 /* Режим «По памяти». Всё прижато к верху, чтобы строка не прыгала, когда растёт список */
 .stage:has(.typing) { align-items: start; align-content: start; }
