@@ -1,9 +1,9 @@
-@font-face { font-family: 'Old Standard'; src: url(fonts/old-standard-cyrillic-400.woff2) format('woff2'); font-weight: 400; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: 'Old Standard'; src: url(fonts/old-standard-latin-400.woff2) format('woff2'); font-weight: 400; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
-@font-face { font-family: 'Old Standard'; src: url(fonts/old-standard-cyrillic-700.woff2) format('woff2'); font-weight: 700; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: 'Old Standard'; src: url(fonts/old-standard-latin-700.woff2) format('woff2'); font-weight: 700; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
-@font-face { font-family: Golos; src: url(fonts/golos-text-cyrillic.woff2) format('woff2'); font-weight: 400 900; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: Golos; src: url(fonts/golos-text-latin.woff2) format('woff2'); font-weight: 400 900; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
+@font-face { font-family: Bitter; src: url(fonts/bitter-cyrillic-800.woff2) format('woff2'); font-weight: 700 900; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: Bitter; src: url(fonts/bitter-latin-800.woff2) format('woff2'); font-weight: 700 900; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
+@font-face { font-family: 'PT Sans'; src: url(fonts/pt-sans-cyrillic-400.woff2) format('woff2'); font-weight: 400; size-adjust: 104%; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'PT Sans'; src: url(fonts/pt-sans-latin-400.woff2) format('woff2'); font-weight: 400; size-adjust: 104%; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
+@font-face { font-family: 'PT Sans'; src: url(fonts/pt-sans-cyrillic-700.woff2) format('woff2'); font-weight: 700; size-adjust: 104%; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'PT Sans'; src: url(fonts/pt-sans-latin-700.woff2) format('woff2'); font-weight: 700; size-adjust: 104%; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
 @font-face { font-family: Caveat; src: url(fonts/caveat-cyrillic.woff2) format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: Caveat; src: url(fonts/caveat-latin.woff2) format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC; }
 
@@ -21,7 +21,7 @@
   --leaf: #a8cf62;
   --deep-green: #2f6329;
   --wine: #6e2a38;
-  --serif: 'Old Standard', Georgia, serif;
+  --serif: Bitter, Georgia, serif;
   --lift: 0 1px 1px #0b120966, 0 10px 22px -6px #0b1209a6;
   --fit: 1;
   color-scheme: light;
@@ -35,7 +35,7 @@ html { --screen: 100dvh; background: var(--desk); }
   html { --screen: 100vh; }
   html, body { height: 100vh; }
 }
-body { margin: 0; min-height: var(--screen); position: relative; overflow-x: hidden; color: var(--cream); font: 400 17px/1.45 Golos, system-ui, sans-serif; }
+body { margin: 0; min-height: var(--screen); position: relative; overflow-x: hidden; color: var(--cream); font: 400 17px/1.45 'PT Sans', system-ui, sans-serif; }
 body::before, body::after { content: ''; position: fixed; z-index: -1; pointer-events: none; }
 body::before { inset: -6%; background: linear-gradient(#16200f6b, #16200f6b), url(img/light.webp) center / cover, linear-gradient(155deg, #58774a, #3d5633 45%, #2a3d23); animation: sway 14s ease-in-out infinite alternate; }
 body::after { inset: 0; background: url(img/grain.webp); opacity: .55; }
@@ -240,7 +240,7 @@ dialog .btn { flex: 1 1 130px; }
 .top10 { width: min(500px, calc(100% - 24px)); }
 .top10[open] { display: flex; flex-direction: column; gap: 12px; height: min(720px, calc((var(--screen) - 24px) / var(--fit))); }
 .top10 .btn { flex: none; }
-.top10 .seg button { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
+.top10 .seg button { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 4px 8px; font: 700 .92rem/1.05 'PT Sans', sans-serif; }
 .top10 .seg .blank:not([aria-pressed=true]) { color: #1a241499; }
 .topkeys { display: grid; gap: 8px; }
 .topkeys .seg:first-child { display: grid; grid-template-columns: repeat(4, auto); row-gap: 6px; }
@@ -307,7 +307,7 @@ dialog .btn { flex: 1 1 130px; }
 .pick.off { opacity: .45; }
 .extra { display: grid; align-items: center; min-height: 56px; } /* место занято всегда, чтобы выбор режима не менял размер */
 [data-twist] .seg { flex: 1; }
-.lobby [data-twist] .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
+.lobby [data-twist] .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: 700 .92rem/1.05 'PT Sans', sans-serif; }
 .mode b { font: 700 1.25rem/1.1 var(--serif); }
 @media (hover: hover) { .mode:hover:not(:disabled, [aria-pressed=true]) { transform: translateX(5px); } }
 .mode:active:not(:disabled) { transform: translateX(2px); }
@@ -327,7 +327,7 @@ dialog .btn { flex: 1 1 130px; }
 .switch, .choice { min-height: 84px; } /* одинаково при подписи в одну и в две строки */
 .choice, .choice .seg { display: grid; }
 .choice .seg { grid-template-columns: 1fr 1fr; }
-.lobby .choice button { min-width: min-content; min-height: 70px; padding: 4px 6px; font: 700 .95rem/1.15 Golos, sans-serif; }
+.lobby .choice button { min-width: min-content; min-height: 70px; padding: 4px 6px; font: 700 .95rem/1.15 'PT Sans', sans-serif; }
 [data-switch=duel] { --plate: #4a3a1c; }
 .switch.off { opacity: .5; }
 .switch b { display: block; font: 700 1.25rem/1.2 var(--serif); }
@@ -354,11 +354,11 @@ dialog .btn { flex: 1 1 130px; }
 /* Язык: те же клавиши, только меньше */
 /* Вкладки нужны только телефону: на большом экране все части видны сразу */
 .tabs { display: none; }
-.tabs button { flex: 1 1 auto; min-width: 0; padding: 0 5px; font: 700 .95rem/1 Golos, sans-serif; }
+.tabs button { flex: 1 1 auto; min-width: 0; padding: 0 5px; font: 700 .95rem/1 'PT Sans', sans-serif; }
 
 .top { justify-content: flex-end; min-height: 0; }
 .langs { padding: 4px 4px 7px; border-radius: 9px; margin-left: auto; }
-.langs button { min-width: 42px; min-height: 36px; padding: 0 8px; font: 700 .85rem/1 Golos, sans-serif; letter-spacing: .03em; box-shadow: inset 0 1px 0 #fff, 0 3px 0 #7d7446; }
+.langs button { min-width: 42px; min-height: 36px; padding: 0 8px; font: 700 .85rem/1 'PT Sans', sans-serif; letter-spacing: .03em; box-shadow: inset 0 1px 0 #fff, 0 3px 0 #7d7446; }
 .langs button:active:not(:disabled), .langs button[aria-pressed=true] { transform: translateY(3px); }
 
 .people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px 20px; }
@@ -366,7 +366,7 @@ dialog .btn { flex: 1 1 130px; }
 .people .who { flex: 1; font-weight: 600; min-width: 0; }
 .people small { display: block; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; font-weight: 400; color: var(--ink-soft); }
 /* Метка команды в комнате: цвет её клеток и замков */
-.team { flex: none; min-width: 84px; padding: 7px 10px; border-radius: 7px; text-align: center; font: 700 .88rem/1.1 Golos, sans-serif; color: var(--ink); box-shadow: inset 0 1px 0 #ffffff80, 0 3px 0 #1a241473; }
+.team { flex: none; min-width: 84px; padding: 7px 10px; border-radius: 7px; text-align: center; font: 700 .88rem/1.1 'PT Sans', sans-serif; color: var(--ink); box-shadow: inset 0 1px 0 #ffffff80, 0 3px 0 #1a241473; }
 button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b120966; }
 .people .empty { color: var(--ink-soft); }
 .people .empty .ava { background: #1a24141f; box-shadow: inset 0 2px 4px #1a241466; }
@@ -599,7 +599,7 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 .board .name { text-align: left; font-weight: 600; font-size: .92rem; }
 .board .name > div { display: flex; align-items: center; gap: 10px; }
 .board .name div > span:last-child { min-width: 0; flex: 1; line-height: 1.3; }
-.board small { display: block; font: 500 .8rem/1.3 Golos, sans-serif; color: var(--ink-soft); }
+.board small { display: block; font: 500 .8rem/1.3 'PT Sans', sans-serif; color: var(--ink-soft); }
 .board .narrow { display: none; }
 .board td:not(.place, .score) { white-space: nowrap; }
 .board .score { font: 700 1.5rem/1 var(--serif); }
