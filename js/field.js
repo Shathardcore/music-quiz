@@ -85,7 +85,7 @@ function castle(color, towers) {
 /** Взятый замок: груда камней под флагом нового хозяина. */
 const ruin = (color) => `<ellipse cx="4" cy="17" rx="34" ry="10" fill="#0b1209" opacity=".3"/><g transform="translate(0 4)">${stump(-19, 10, 17)}${stump(17, 11, 18)}${stump(-1, 15, 16)}</g>${banner(color, 3, 2, 1.200)}`;
 
-/** Флажок на захваченной клетке: она стоит дороже своей. */
+/** Флажок нового хозяина над взятым замком. */
 const banner = (color, x = 0, y = 12, size = 1) => `<g transform="translate(${x} ${y}) scale(${size})"><ellipse cx="4" cy="1" rx="11" ry="3.500" fill="#0b1209" opacity=".35"/><path d="M0 0V-32" stroke="${INK}" stroke-width="4.500" stroke-linecap="round"/><path d="M0 0V-32" stroke="#e9c85c" stroke-width="2" stroke-linecap="round"/><path d="M1.500-32q8-4 13 0t12-1l-5 7.500 5 7.500q-7 3-12 0t-13 1z" fill="url(#fr${color})" stroke="${INK}" stroke-width="1.600" stroke-linejoin="round"/><circle cy="-33" r="3" fill="url(#fbrass)" stroke="${INK}" stroke-width="1.200"/></g>`;
 
 const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -124,6 +124,26 @@ function score({ to, won, castle: onCastle, score: [mine, theirs] }) {
   return `<g transform="translate(${f(x)} ${f(y + (onCastle ? -8 : 25))})"><g class="move"><rect x="-42" y="-14" width="84" height="28" rx="8" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><path d="${won ? 'M-39-11H0V11H-39z' : 'M0-11H39V11H0z'}" fill="#a8cf62"/>${half(mine, -20, won)}${half(theirs, 20, !won)}<path d="M0-13V13" stroke="${INK}" stroke-width="1.600"/></g></g>`;
 }
 
+const SCISSORS = `<g fill="none" stroke="${INK}" stroke-width="3" stroke-linecap="round"><path d="M-10-9L7 6M-10 9L7-6" stroke-width="3.500"/><circle cx="11" cy="8.500" r="4"/><circle cx="11" cy="-8.500" r="4"/></g>`;
+
+/** Сколько клеток отрежет захват. */
+const cutBadge = (key, n) => `<g transform="translate(${at(key).map((v, i) => f(v + 24 * i)).join(' ')})"><g class="move"><rect x="-29" y="-13" width="58" height="26" rx="13" fill="#f1e9c6" stroke="${INK}" stroke-width="2.200"/><g transform="translate(-10 0) scale(.72)">${SCISSORS}</g><text x="14" y="6.500" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="18" fill="${INK}">${n}</text></g></g>`;
+
+/** Граница группы клеток. */
+function outline(keys) {
+  const inside = new Set(keys);
+  return keys.map((key) => {
+    const [q, r] = key.split(',').map(Number);
+    const [x, y] = at(key);
+    return [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]].map(([dq, dr], i) => {
+      if (inside.has(`${q + dq},${r + dr}`)) return '';
+      const end = (turn) => `${f(x + (R - 1) * Math.cos((Math.PI / 3) * i + turn))} ${f(y + (R - 1) * Math.sin((Math.PI / 3) * i + turn))}`;
+      return `M${end(-Math.PI / 6)}L${end(Math.PI / 6)}`;
+    }).join('');
+  }).join('');
+}
+const cutLine = (keys) => `<path d="${outline(keys)}" fill="none" stroke="${INK}" stroke-width="10" stroke-linecap="round"/><path d="${outline(keys)}" fill="none" stroke="#fff6cf" stroke-width="5" stroke-linecap="round" stroke-dasharray="11 9"/>`;
+
 /** Что дала особая клетка или задание: всплывает после боёв. */
 function gain({ kind, to, n }) {
   const [x, y] = at(to);
@@ -132,6 +152,8 @@ function gain({ kind, to, n }) {
 }
 
 export const FIGHT_START = 700; // с такой задержкой начинается первый бой
+const CUT_FLOOD = 700; // сколько видна граница отрезанных земель до смены цвета
+const CUT_TIME = 1800; // и сколько всё отрезание вместе
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const build = (html) => {
   const box = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -205,8 +227,7 @@ export function createField() {
       let art = '';
       if (c.castle) art = `<g transform="translate(0 3)">${castle(c.p.color, c.towers)}<g transform="translate(0 17)">${token(c.p, 0.66)}</g></g>`;
       else if (c.ruin) art = ruin(c.p.color);
-      else if (c.point) art = `<g transform="translate(0 ${c.taken ? 3 : -2})">${POINT[c.point]}</g>${c.taken ? banner(c.p.color, 22, -8, 0.8) : ''}`;
-      else if (c.taken) art = banner(c.p.color, -8, 14);
+      else if (c.point) art = `<g transform="translate(0 -2)">${POINT[c.point]}</g>`;
       else if (!c.p) art = sprig(c.key);
       return `<g transform="translate(${f(x)} ${f(y)})"><g class="move">${art}</g></g>`;
     };
@@ -223,12 +244,15 @@ export function createField() {
     layer('things', list.map((c) => [c.key, thing(c)]), { changed: (key, node) => {
       const [was, now] = [before.get(key), shown.get(key)];
       if (was?.towers && was.towers !== now.towers) play(node, [0, -4, 4, -3, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 500 });
-      else if (now.taken && !was?.taken) play(node, [{ transform: 'translateY(-26px)', opacity: 0 }, { transform: 'none' }], { delay: 250 });
     } });
   }
 
-  /** Рамка вокруг клетки, на которую сейчас смотрим. */
-  const spot = (key) => layer('frames', key ? [[key, `<g transform="translate(${at(key).map(f).join(' ')})">${FRAME}</g>`]] : []);
+  /** Рамка вокруг клетки, на которую сейчас смотрим, и граница того, что будет отрезано. */
+  const spot = (key, cut = []) => layer('frames', [...(cut.length ? [[`cut:${cut.join(' ')}`, cutLine(cut)]] : []), ...(key ? [[key, `<g transform="translate(${at(key).map(f).join(' ')})">${FRAME}</g>`]] : [])]);
+  let aiming = {}; // выбор цели: что уже выбрано и что отрежет каждая клетка
+  const preview = (key) => spot(aiming.chosen, aiming.slices?.[key] ?? aiming.slices?.[aiming.chosen]);
+  box.addEventListener('pointerover', (e) => aiming.slices && preview(e.target.closest?.('.tile.can')?.dataset.cell));
+  box.addEventListener('pointerleave', () => aiming.slices && preview());
 
   /** Взятое в этом разделе: лицо хозяина на клетке. */
   const showClaims = (keys, players) => layer('scores', keys.map((key) => {
@@ -249,7 +273,8 @@ export function createField() {
 
   /** Бои идут по одному: счёт, потом исход на самой клетке. */
   function showFights(field, players, options) {
-    const after = new Map(field.cells.map((c) => [c.key, c]));
+    const lost = new Map(field.cuts.flatMap((c) => c.keys.map((key) => [key, c.owner])));
+    const after = new Map(field.cells.map((c) => [c.key, { ...c, owner: lost.get(c.key) ?? c.owner }])); // до отрезания
     let cells = new Map(shown);
     showRaids(field.fights, players);
     paint([...cells.values()], players, options);
@@ -286,8 +311,14 @@ export function createField() {
         }
       });
     });
-    later(FIGHT_START + field.fights.length * field.step, () => {
+    const fought = FIGHT_START + field.fights.length * field.step;
+    later(fought, () => {
       box.classList.remove('busy');
+      layer('scores', []);
+      spot(null, field.cuts.flatMap((c) => c.keys));
+    });
+    if (field.cuts.length) showCuts(field, players, options, fought, later);
+    later(fought + (field.cuts.length ? CUT_TIME : 0), () => {
       spot(null);
       paint(field.cells, players, options);
       if (!field.gains.length) return;
@@ -299,6 +330,26 @@ export function createField() {
     });
   }
 
+  /** Отрезанные земли: граница рвётся, потом новый цвет расходится от захваченной клетки. */
+  function showCuts(field, players, options, begin, later) {
+    const steps = ([q, r], [u, v]) => Math.max(Math.abs(q - u), Math.abs(r - v), Math.abs(q + r - u - v));
+    const far = new Map(field.cuts.flatMap((c) => c.keys.map((key) => [key, steps(key.split(',').map(Number), c.from.split(',').map(Number))])));
+    const last = Math.max(...far.values());
+    const final = new Map(field.cells.map((c) => [c.key, c]));
+    later(begin, () => {
+      for (const key of far.keys()) for (const name of ['tiles', 'things']) {
+        const part = layers[name].parts.get(key);
+        if (part) play(part.node, [0, -3, 3, -3, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 450 });
+      }
+    });
+    for (let ring = 1; ring <= last; ring++) {
+      later(begin + CUT_FLOOD + (ring - 1) * Math.min(160, 600 / last), () => {
+        const before = [...shown.values()];
+        paint(before.map((c) => (far.get(c.key) <= ring ? { ...c, owner: final.get(c.key).owner } : c)), players, options);
+      });
+    }
+  }
+
   return {
     node: box,
     draw(field, players, options = {}) {
@@ -308,14 +359,18 @@ export function createField() {
       timers.forEach(clearTimeout);
       timers = [];
       battle = now;
+      aiming = {};
       if (now !== null && shown.size) {
         showFights(field, players, options);
         return;
       }
       box.classList.remove('busy');
       paint(field.cells, players, options);
-      spot(options.chosen);
-      showClaims(field.share?.claimed ?? [], players);
+      const slices = Object.entries(field.slices);
+      if (slices.length) aiming = { chosen: options.chosen, slices: field.slices };
+      spot(options.chosen, field.slices[options.chosen]);
+      if (slices.length) layer('scores', slices.map(([key, keys]) => [`cut:${key}`, cutBadge(key, keys.length)]));
+      else showClaims(field.share?.claimed ?? [], players);
       showRaids(field.raids, players);
       // Пока игрок выбирает, чужие стрелки не отвлекают, а на дополнительном треке видны только нерешённые бои.
       const over = new Set(field.duels.filter((x) => x.won !== null).map((x) => `${x.by}:${x.to}`));
@@ -327,3 +382,4 @@ export function createField() {
 /** Замок отдельно от поля: для кнопки режима и подсказок. */
 export const castleSvg = (color, towers = 3) => `<svg viewBox="-46 -66 92 104" aria-hidden="true">${DEFS}${castle(color, towers)}</svg>`;
 export const pointSvg = (kind) => `<svg viewBox="-36 -36 72 72" aria-hidden="true">${DEFS}${POINT[kind]}</svg>`;
+export const scissorsSvg = `<svg viewBox="-18 -18 36 36" aria-hidden="true">${SCISSORS.replaceAll(INK, '#fdf8e3')}</svg>`;

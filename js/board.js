@@ -3,7 +3,7 @@
 export const TOWERS = 3;
 const SHARES = 2; // за столько мини-раундов раздаётся вся свободная земля
 const WARS = { 2: 10, 3: 7, 4: 6, 5: 4, 6: 4, 7: 3, 8: 3 }; // чем больше игроков, тем длиннее мини-раунд
-const VALUE = { land: 2, taken: 4, castle: 10, defence: 1, record: 2, goal: 8 };
+const VALUE = { land: 2, castle: 10, record: 2, goal: 8 };
 const MAX_RAIDS = 2; // столько нападений за ход выдерживает один игрок, а хозяин с помощниками на столько же больше за каждого
 const MAX_AMPS = 2; // один вариант ответа, кроме верного, всегда остаётся
 
@@ -22,7 +22,7 @@ const POINTS = { R: 'record', A: 'amp', W: 'shop' };
 
 // Тайные задания: сколько раз надо сделать.
 const GOALS = {
-  land: { 2: 4, 3: 2, 4: 2 }, // захватить клетки
+  land: { 2: 3, 3: 3, 4: 2 }, // захватить клетки
   tower: { 2: 2, 3: 2, 4: 2 }, // сбить башни
   hold: { 2: 4, 3: 3, 4: 3 }, // отбить атаки
   point: { 2: 2, 3: 2, 4: 1 }, // захватить особые клетки
@@ -30,9 +30,13 @@ const GOALS = {
 
 const DIRS = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
 const parse = (key) => key.split(',').map(Number);
+const around = new Map();
 const near = (key) => {
-  const [q, r] = parse(key);
-  return DIRS.map(([dq, dr]) => `${q + dq},${r + dr}`);
+  if (!around.has(key)) {
+    const [q, r] = parse(key);
+    around.set(key, DIRS.map(([dq, dr]) => `${q + dq},${r + dr}`));
+  }
+  return around.get(key);
 };
 
 export const turnsFor = (players) => SHARES + WARS[players];
@@ -76,6 +80,7 @@ export function createBoard(ids, teams = null) {
     quota: {}, // раздел: сколько клеток ещё взять
     aims: {}, // война: на какую клетку нападает игрок
     fights: [], // чем кончились бои прошлого хода
+    cuts: [], // какие земли отрезаны от замка в прошлом ходу и кому достались
     gains: [], // что дали особые клетки и задания прошлого хода
   };
 }
@@ -109,11 +114,10 @@ export function shareOut(b, order, sums) {
   const even = order.length === 2 && b.turn === SHARES; // вдвоём клеток мало: первому достаётся только лишняя, иначе он забрал бы почти всё
   b.quota = {};
   const sizes = b.ids.map((id) => teamSize(b, id));
-  const pair = b.teams && new Set(Object.values(b.teams)).size === 2;
   order.forEach((id) => {
     const place = even ? 0 : sum(id) === best && alone(best) ? 1 : sum(id) === worst && alone(worst) ? -1 : 0;
-    // Двое против троих: у меньшей из двух команд меньше нападений, поэтому земли у каждого чуть больше.
-    const extra = pair && teamSize(b, id) < Math.max(...sizes) ? 1 : 0;
+    // У меньшей команды меньше нападений, и её легче отрезать, поэтому земли у каждого чуть больше.
+    const extra = b.teams && teamSize(b, id) < Math.max(...sizes) ? 1 : 0;
     b.quota[id] = Math.min(left, Math.max(1, base + place + extra));
     left -= b.quota[id];
   });
@@ -161,6 +165,51 @@ export function aim(b, id, key) {
 /** С какой клетки идёт нападение: нужно только для рисунка. */
 export const sourceOf = (b, id, key) => near(key).find((n) => b.cells[n]?.owner === lordOf(b, id)) ?? near(key).find((n) => b.cells[n]?.owner && allies(b, b.cells[n].owner, id));
 
+/** Клетки, от которых по землям своей стороны можно дойти до её замка. */
+function supplied(b) {
+  const reached = new Set(keysOf(b, (c) => c.castle));
+  for (const key of reached) for (const n of near(key)) if (b.cells[n]?.owner && allies(b, b.cells[n].owner, b.cells[key].owner)) reached.add(n);
+  return reached;
+}
+
+/** Клетка и все связанные с ней земли той же стороны. */
+function groupOf(b, key) {
+  const group = new Set([key]);
+  for (const k of group) for (const n of near(k)) if (b.cells[n]?.owner && allies(b, b.cells[n].owner, b.cells[key].owner)) group.add(n);
+  return [...group];
+}
+
+/**
+ * Земли, которые потеряли связь с замком в этом ходу. before: клетка → хозяин, для связанных до боёв, taken: захваченные клетки.
+ * Группу получает тот, кто её отрезал, а если таких несколько, тот, у кого с ней больше общих границ.
+ */
+function findCuts(b, before, taken) {
+  const safe = supplied(b);
+  const cuts = [];
+  const seen = new Set();
+  for (const start of keysOf(b, (c, k) => c.owner && !safe.has(k))) {
+    if (seen.has(start)) continue;
+    const keys = groupOf(b, start);
+    for (const k of keys) seen.add(k);
+    if (!keys.some((k) => before.get(k) === b.cells[k].owner)) continue; // связи не было и раньше
+    const borders = {};
+    for (const k of keys) for (const n of near(k)) if (taken.includes(n) && safe.has(n) && !keys.includes(n)) (borders[b.cells[n].owner] ??= []).push(n);
+    const [best] = Object.entries(borders).sort((x, y) => y[1].length - x[1].length);
+    if (best) cuts.push({ by: best[0], owner: b.cells[start].owner, from: best[1][0], keys });
+  }
+  return cuts;
+}
+const linked = (b) => new Map([...supplied(b)].map((k) => [k, b.cells[k].owner]));
+
+/** Что отрежет игрок, если захватит эту клетку. */
+export function slice(b, id, key) {
+  const { towers, owner } = b.cells[key];
+  if (towers) return [];
+  const before = linked(b);
+  const after = { ...b, cells: { ...b.cells, [key]: { ...b.cells[key], owner: lordOf(b, id) } } };
+  return findCuts(after, before, [key]).filter((c) => allies(b, c.owner, owner)).flatMap((c) => c.keys);
+}
+
 /** Бои хода: у кого верных ответов больше, тот и победил. won: null, пока поровну. */
 export function openFights(b, sums) {
   return Object.entries(b.aims).map(([by, to]) => {
@@ -182,16 +231,13 @@ export function fight(b, list) {
     b.gains.push({ kind: 'goal', id, to: homeOf(id), n: VALUE.goal });
   };
   const repaired = [];
+  const before = linked(b);
   for (const f of fights) {
     const cell = b.cells[f.to];
     if (!f.won) {
-      if (f.score[1]) {
-        b.bonus[f.owner] += VALUE.defence;
-        progress(f.owner, 'hold');
-      }
+      if (f.score[1]) progress(f.owner, 'hold');
     } else if (!f.castle) {
       cell.owner = lordOf(b, f.by);
-      cell.taken = true;
       progress(f.by, 'land');
       if (cell.point) progress(f.by, 'point');
       if (cell.point === 'shop') repaired.push(cell.owner);
@@ -206,10 +252,12 @@ export function fight(b, list) {
     f.fell = true;
     const lord = lordOf(b, f.by);
     for (const cell of Object.values(b.cells)) if (cell.owner === f.owner) cell.owner = lord;
-    Object.assign(b.cells[f.to], { castle: false, ruin: true, taken: true });
+    Object.assign(b.cells[f.to], { castle: false, ruin: true });
     b.lords[f.owner] = b.ids.find((id) => id !== f.owner && !b.lords[id] && allies(b, id, f.owner)) ?? lord;
     b.fallen.push(f.owner);
   }
+  b.cuts = findCuts(b, before, fights.filter((f) => f.won && (!f.castle || f.fell)).map((f) => f.to));
+  for (const { by, keys } of b.cuts) for (const k of keys) b.cells[k].owner = by;
   // Мастерская чинит башню того, кто её взял, если замок устоял.
   for (const id of repaired) {
     const home = homeOf(id);
@@ -231,9 +279,9 @@ export const ampsOf = (b, id) => Math.min(MAX_AMPS, keysOf(b, (c) => c.point ===
 
 // ---------- счёт ----------
 
-const worth = (c) => (c.castle ? VALUE.castle : c.taken ? VALUE.taken : VALUE.land);
+const worth = (c) => (c.castle ? VALUE.castle : VALUE.land);
 
-/** Очки земли и отбитых атак, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
+/** Очки земли, пластинки и заданий, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
 export function landScore(b, id) {
   const land = Object.values(b.cells).reduce((n, c) => n + (c.owner && allies(b, c.owner, id) ? worth(c) : 0), 0);
   const sum = land + b.ids.reduce((n, other) => n + (allies(b, other, id) ? b.bonus[other] : 0), 0);
