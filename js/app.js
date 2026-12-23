@@ -93,7 +93,10 @@ async function settlePlayer() {
 /** Если что-то шире экрана, телефон отдаляет страницу, и innerHeight растёт. Возвращаем настоящий размер. */
 function measure() {
   const w = matchMedia('(pointer: coarse)').matches ? document.documentElement.clientWidth : innerWidth;
-  return { w, h: (innerHeight * w) / innerWidth };
+  const h = (innerHeight * w) / innerWidth;
+  // iPhone сообщает установленному приложению высоту без строки состояния, пока оно не выросло (см. style.css).
+  const whole = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+  return { w, h: whole ? Math.max(h, document.documentElement.offsetHeight) : h };
 }
 let view = measure();
 let fittedFor = ''; // экран, под который подобран масштаб

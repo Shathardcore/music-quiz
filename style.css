@@ -28,8 +28,14 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { background: var(--desk); }
-body { margin: 0; min-height: 100dvh; position: relative; overflow-x: hidden; color: var(--cream); font: 400 17px/1.45 Golos, system-ui, sans-serif; }
+html { --screen: 100dvh; background: var(--desk); }
+/* Установленное приложение iPhone открывает ниже экрана на строку состояния, снизу остаётся пустая полоса.
+   Оно вырастает до полного экрана, только если сама страница высотой 100vh. Во вкладке Safari 100vh уходит под панели. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html { --screen: 100vh; }
+  html, body { height: 100vh; }
+}
+body { margin: 0; min-height: var(--screen); position: relative; overflow-x: hidden; color: var(--cream); font: 400 17px/1.45 Golos, system-ui, sans-serif; }
 body::before, body::after { content: ''; position: fixed; z-index: -1; pointer-events: none; }
 body::before { inset: -6%; background: linear-gradient(#16200f6b, #16200f6b), url(img/light.webp) center / cover, linear-gradient(155deg, #58774a, #3d5633 45%, #2a3d23); animation: sway 14s ease-in-out infinite alternate; }
 body::after { inset: 0; background: url(img/grain.webp); opacity: .55; }
@@ -48,7 +54,7 @@ button:disabled { cursor: default; }
 /* Масштаб всего интерфейса под размер окна, его считает fit() в app.js */
 #app, #toast, dialog { zoom: var(--fit); }
 /* Запас сверху больше самого выреза: iPhone размывает и полоску под строкой состояния */
-#app { max-width: 1320px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); min-height: calc(100dvh / var(--fit)); display: flex; flex-direction: column; gap: 24px; }
+#app { max-width: 1320px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); min-height: calc(var(--screen) / var(--fit)); display: flex; flex-direction: column; gap: 24px; }
 
 /* Клавиша: у неё есть толщина, при нажатии она уходит вниз на всю эту толщину */
 .btn, .like, .answer {
@@ -188,7 +194,7 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 .tries { display: grid; gap: 4px; font-size: .95rem; overflow-wrap: anywhere; }
 .tries s { opacity: .7; }
 .tries b { color: var(--leaf); }
-.typing .found { max-height: max(170px, calc(100dvh / var(--fit) - 400px)); overflow-y: auto; scrollbar-width: thin; }
+.typing .found { max-height: max(170px, calc(var(--screen) / var(--fit) - 400px)); overflow-y: auto; scrollbar-width: thin; }
 .typing .none { padding: 12px 16px; border-radius: 10px; background: #161f12b3; }
 .typing [role=option] { padding-left: 16px; }
 .typing .text { display: grid; line-height: 1.3; }
@@ -548,7 +554,7 @@ dialog .btn { flex: 1 1 130px; }
   .tabs { display: flex; }
   .tabs button { font-size: .88rem; }
   .langs button { min-height: 40px; }
-  .typing .found { max-height: max(108px, calc(100dvh / var(--fit) - 380px)); }
+  .typing .found { max-height: max(108px, calc(var(--screen) / var(--fit) - 380px)); }
   .scorecard:not(.wide) > div:first-child { flex: 1; }
   .scorecard:not(.wide) dl { order: 1; flex: 1 0 100%; justify-content: space-between; gap: 6px 10px; }
   .bar { min-height: 50px; }
@@ -684,7 +690,7 @@ dialog .btn { flex: 1 1 130px; }
   .cats { grid-template-columns: repeat(6, 34px); justify-content: space-between; gap: 6px; padding: 8px 12px; }
   .musicbox, .musicbox:has(.sources) { grid-template-columns: 1fr 1fr; }
   .sources { grid-template-columns: minmax(0, 1fr); }
-  .typing .found { max-height: calc(100dvh / var(--fit) - 176px); }
+  .typing .found { max-height: calc(var(--screen) / var(--fit) - 176px); }
 
   .invite .big { font-size: 1.7rem; }
   .invite .btn { min-height: 40px; padding-block: 6px; }
