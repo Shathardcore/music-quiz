@@ -647,7 +647,7 @@ test('в общую таблицу уходят только новые реко
   assert.deepEqual(unsent(null, null, { name: 'Аня', avatar: 1, photo: null }), []);
 });
 
-test('без согласия рекорды не отправляются, удаление забывает ключ', async (t) => {
+test('рекорды уходят только после предупреждения, убравший себя не участвует', async (t) => {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, { body }) => {
     calls.push([url.split('/').at(-1), JSON.parse(body)]);
@@ -657,7 +657,9 @@ test('без согласия рекорды не отправляются, уд
   const online = createRecords({ get: (k) => data[k] ?? null, set: (k, v) => (data[k] = v) });
   await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 0);
-  await online.join({ name: 'Аня', avatar: 1, photo: null });
+  assert.equal(online.joined(), true);
+  online.seen();
+  await online.sync({ name: 'Аня', avatar: 1, photo: null });
   await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 1);
   const [, body] = calls[0];
@@ -667,6 +669,9 @@ test('без согласия рекорды не отправляются, уд
   assert.equal(online.joined(), false);
   await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 2);
+  await online.join({ name: 'Аня', avatar: 1, photo: null });
+  assert.equal(calls.length, 3);
+  assert.notEqual(calls[2][1].key, body.key);
 });
 
 test('режим «Артисты» играет только треки выбранных и по очереди', async (t) => {

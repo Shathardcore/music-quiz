@@ -1445,9 +1445,7 @@ function lobby(fresh) {
   if (fresh) showPage(); // он подбирает размер, поэтому лишние настройки уже должны быть скрыты
   if (state.solo) {
     const table = tableNow();
-    const need = isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'needRounds';
-    $('[data-gauge]').classList.toggle('lit', Boolean(table));
-    $('[data-gauge]').replaceChildren(el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(table ? 'counted' : 'notCounted')), !table && el('small', t(need))));
+    drawGauge();
     const mine = TABLES.filter(bestIn);
     $('[data-people]').replaceChildren(...mine.length
       ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', el('span', t(id)), bestIn(id).typed && typedMark()), el('b.points', String(bestIn(id).score))))
@@ -1477,6 +1475,26 @@ function teamButton(p) {
 // Рекорды одиночной игры. Какие партии идут в зачёт, решает tableOf в records.js.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
 const recordKey = (mode) => boardOf({ mode: isHigher(mode) ? 'higher' : mode, typed: isTyped(mode), rounds: isDuel(mode) ? 'endless' : state.settings.rounds, seconds: state.settings.seconds });
+/** Табличка с лампой: идёт ли партия в зачёт и попадёт ли результат в общую таблицу. */
+function drawGauge() {
+  const gauge = app.querySelector('[data-gauge]');
+  if (!gauge) return; // уже другой экран
+  const joined = online.joined();
+  const table = tableNow();
+  if (table && joined) online.seen();
+  const need = isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'needRounds';
+  const change = () => {
+    (joined ? online.forget() : online.join(myCard())).catch((e) => {
+      console.warn(e);
+      if (joined) toast(t('leaveLater'));
+    }).finally(drawGauge);
+    drawGauge();
+  };
+  gauge.classList.toggle('lit', Boolean(table));
+  gauge.replaceChildren(el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(!table ? 'notCounted' : joined ? 'countedTop' : 'counted')),
+    table ? el('button', { type: 'button', 'data-share': '', onclick: change }, t(joined ? 'leaveTop' : 'joinTop')) : el('small', t(need))));
+}
+
 /** Счёт для рекорда: «По памяти» труднее, поэтому ×1,2. */
 const recordScore = (score) => (isTyped() ? withBonus(score) : score);
 const isTypedBoard = (board) => board.includes('typed');
@@ -1509,6 +1527,7 @@ function saveRecord() {
 
 // ---------- общая таблица рекордов ----------
 
+if (store.get('recordsOut') === null && localStorage.getItem('recordsKey') === 'null') store.set('recordsOut', true); // убрал себя до того, как участие стало обычным
 const online = createRecords(store);
 const oldTyped = withOldTyped(store.get('records2'));
 if (oldTyped) store.set('records2', oldTyped);
@@ -1529,7 +1548,12 @@ function topDialog() {
   const list = el('div.toplist', { 'aria-live': 'polite' });
   const own = el('ol.people.own');
   const foot = el('div.topfoot');
-  const box = el('dialog.panel.top10', { 'aria-labelledby': 'toptitle', onclose: () => box.remove() },
+  const box = el('dialog.panel.top10', { 'aria-labelledby': 'toptitle', onclose: () => {
+    box.remove();
+    if (!online.joined()) return;
+    online.seen(); // строка внизу окна прочитана, теперь можно отправлять
+    syncRecords().catch((e) => console.warn(e));
+  } },
     el('div.tophead', el('h2', { id: 'toptitle' }, t('topTable')), el('button.btn.quiet.small', { type: 'button', autofocus: true, onclick: () => box.close() }, t('close'))),
     keys, el('p.toprule'), list, own, foot);
   const row = (r) => {
@@ -1588,7 +1612,6 @@ function topDialog() {
   }
   function drawFoot() {
     const joined = online.joined();
-    if (!joined && canShowPhoto() && !store.get('recordsFace')) store.set('recordsFace', 'photo');
     const withPhoto = Boolean(myCard().photo);
     foot.replaceChildren(
       el('p', t(withPhoto ? 'topConsentPhoto' : 'topConsent')),
@@ -2340,4 +2363,4 @@ async function boot() {
 
 document.documentElement.lang = getLang();
 boot();
-syncRecords().catch((e) => console.warn(e)); // рекорды, которые не ушли в прошлый раз
+(online.joined() ? syncRecords() : online.forget()).catch((e) => console.warn(e)); // что не ушло или не удалилось в прошлый раз

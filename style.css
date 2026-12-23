@@ -322,6 +322,9 @@ dialog .btn { flex: 1 1 130px; }
 .gauge :is(b, small) { display: block; }
 .gauge b { font-size: 1rem; opacity: .75; }
 .gauge small { font-size: .85rem; opacity: .85; }
+.gauge button { position: relative; padding: 2px 0; font-size: .9rem; text-decoration: underline; text-underline-offset: 3px; opacity: .85; }
+.gauge button::after { content: ''; position: absolute; inset: -8px -14px; }
+@media (hover: hover) { .gauge button:hover { opacity: 1; } }
 .gauge.lit i { border-color: #f0d564; background: radial-gradient(circle, #fff 12%, #dcff8a 38%, #8ff01f 80%); box-shadow: 0 0 5px 1px #d6ff7a, 0 0 16px 5px #8ff01fb3, 0 0 34px 10px #8ff01f59; }
 .gauge.lit b { opacity: 1; }
 @media (max-width: 760px) {

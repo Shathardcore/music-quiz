@@ -1,5 +1,5 @@
 // Общая таблица рекордов. Сервер один на Guezus и Gamezus, его код в репозитории gamezus, папка worker.
-// Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
+// Участвуют все, кто не убрал себя. Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
 
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
 const BOARD = /^(typed|cover|popular|voice|(liked|similar|notes|artists|backwards)(-hard|-typed)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
@@ -50,18 +50,23 @@ export function unsent(best, sent, card) {
   return Object.entries(best ?? {}).filter(([board, score]) => tableOf(board) && score > 0 && (renamed || sent.best[board] !== score));
 }
 
-/** store: хранилище из app.js. Ключ игрока секретный: по нему сервер узнаёт, чьи строки менять. */
+/**
+ * store: хранилище из app.js. recordsKey: секретный ключ игрока, по нему сервер узнаёт, чьи строки менять.
+ * recordsOut: игрок убрал себя. recordsSeen: игрок уже видел, что результаты попадают в общую таблицу, раньше ничего не уходит.
+ */
 export function createRecords(store) {
-  const joined = () => Boolean(store.get('recordsKey'));
+  const joined = () => !store.get('recordsOut');
+  if (store.get('recordsKey')) store.set('recordsSeen', true); // участвовал, когда для этого нужно было нажать кнопку
 
   let queue = Promise.resolve();
   /** Отправляет новые рекорды. Неотправленные уйдут в следующий раз. */
   function sync(card) {
     const run = async () => {
-      if (!joined()) return;
+      if (!joined() || !store.get('recordsSeen')) return;
       const best = store.get('records2');
       const list = unsent(best, store.get('recordsSent'), card);
       if (!list.length) return;
+      if (!store.get('recordsKey')) store.set('recordsKey', [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
       const rounds = store.get('recordRounds') ?? {};
       const records = list.map(([board, score]) => ({ board, score, rounds: rounds[board] }));
       for (let i = 0; i < records.length; i += 40) await call('save', { key: store.get('recordsKey'), ...card, records: records.slice(i, i + 40) }); // больше сервер за раз не берёт
@@ -72,14 +77,19 @@ export function createRecords(store) {
 
   return {
     joined,
+    seen: () => store.set('recordsSeen', true),
     sync,
-    join(card) {
-      if (!joined()) store.set('recordsKey', [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+    async join(card) {
+      if (store.get('recordsKey')) await this.forget(); // прошлое удаление не дошло до сервера
+      store.set('recordsOut', false);
+      store.set('recordsSeen', true);
       return sync(card);
     },
+    /** Новые результаты не уходят сразу, даже если сервер не ответил. Пока ключ на месте, удаление можно повторить. */
     async forget() {
+      store.set('recordsOut', true);
       await queue.catch(() => {});
-      await call('forget', { key: store.get('recordsKey') });
+      if (store.get('recordsKey')) await call('forget', { key: store.get('recordsKey') });
       store.set('recordsKey', null);
       store.set('recordsSent', null);
     },
