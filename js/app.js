@@ -601,7 +601,7 @@ function catPicker(open) {
 }
 
 // Установка приложением: Chrome и Edge присылают событие, на iPhone это делают через меню «Поделиться».
-let installEvent = null;
+let installEvent = window.installEvent ?? null; // могло прийти до загрузки, его ловит index.html
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', (e) => {
