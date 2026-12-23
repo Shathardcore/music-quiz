@@ -150,7 +150,7 @@ export function createMusic() {
   /** Самые популярные треки артиста по его id в Deezer. */
   async function artistTracks({ id, name }) {
     const { data = [] } = await deezer(`/artist/${id}/top?limit=50`);
-    return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name) }));
+    return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
   return { findArtists, artistTracks, preview, similar, sameArtist: sameArtistTracks, previewById };

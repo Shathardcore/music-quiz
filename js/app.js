@@ -13,7 +13,7 @@ import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'notes', 'typed', 'whose'];
+const MODES = ['liked', 'similar', 'notes', 'typed', 'artists', 'whose'];
 const NO_DUEL = ['whose']; // владелец лайка там не угадывает
 const NO_HARD = ['typed', 'whose']; // без вариантов-треков хард не действует
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
@@ -374,7 +374,10 @@ function enter(connect, name, code = '', past = {}) {
         first = false;
         setHash(next.code);
         keepAwake();
-        queueMicrotask(introduce);
+        queueMicrotask(() => {
+          introduce();
+          if (connect !== guest && !again) send({ type: 'settings', artists: savedArtists() });
+        });
       }
     },
     catalog: (tracks) => (catalog = prepareSearch(tracks)),
@@ -527,31 +530,27 @@ function loginScreen(error) {
     el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest')), installHint()));
 }
 
-/** Гость называет от одного до пяти артистов, их популярные треки идут в общий пул. */
-function guestScreen(before = visitor?.artists ?? []) {
+/** Поиск и выбор до пяти артистов. changed(список) зовётся после каждого выбора. */
+function artistPicker(before, changed) {
   const music = createMusic();
   let chosen = [...before];
-  redraw = () => guestScreen(chosen);
   let asked = 0;
   let timer;
-  const input = el('input', { type: 'search', placeholder: t('searchArtist'), autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search', oninput: () => {
+  const input = el('input', { type: 'search', 'aria-label': t('searchArtist'), placeholder: t('searchArtist'), autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search', oninput: () => {
     clearTimeout(timer);
     timer = setTimeout(search, 300);
   } });
   const found = el('div.found', { 'aria-live': 'polite' });
   const chips = el('div.chips');
-  const label = el('span');
-  const done = el('button.btn', { type: 'button', onclick: finish }, t('done'));
-  const portrait = (a) => el('img', { src: a.picture, alt: '', width: 40, height: 40 });
+  const portrait = (a) => el('img', { src: a.picture ?? 'icon.svg', alt: '', width: 40, height: 40 });
 
   function draw() {
-    label.textContent = t('favourites', { n: chosen.length });
     chips.replaceChildren(...chosen.map((a) => el('button.chip', { type: 'button', 'aria-label': t('remove', { name: a.name }), onclick: () => {
       chosen = chosen.filter((c) => c !== a);
       draw();
     } }, portrait(a), a.name, el('span', { 'aria-hidden': 'true' }, '×'))));
     input.disabled = chosen.length >= 5;
-    done.disabled = !chosen.length;
+    changed(chosen);
   }
   async function search() {
     const n = ++asked;
@@ -570,7 +569,22 @@ function guestScreen(before = visitor?.artists ?? []) {
           input.focus();
         } }, portrait(a), a.name))));
   }
+  return { input, found, chips, draw };
+}
+
+/** Гость называет от одного до пяти артистов, их популярные треки идут в общий пул. */
+function guestScreen(before = visitor?.artists ?? []) {
+  let chosen = before;
+  redraw = () => guestScreen(chosen);
+  const label = el('span');
+  const done = el('button.btn', { type: 'button', onclick: finish }, t('done'));
+  const { input, found, chips, draw } = artistPicker(before, (list) => {
+    chosen = list;
+    label.textContent = t('favourites', { n: list.length });
+    done.disabled = !list.length;
+  });
   async function finish() {
+    const music = createMusic();
     done.disabled = true;
     done.textContent = t('collecting');
     const lists = await Promise.all(chosen.map((a) => music.artistTracks(a).catch(() => null)));
@@ -587,6 +601,22 @@ function guestScreen(before = visitor?.artists ?? []) {
   draw();
   intro(el('div.form.guest', el('label.field', label, input), found, chips,
     el('div.row', done, el('button.btn.quiet', { type: 'button', onclick: () => home() }, t('back')))));
+}
+
+/** Режим «Артисты»: ведущий выбирает, чьи треки будут звучать. Выбор запоминается до следующей игры. */
+const savedArtists = () => store.get('artists') ?? visitor?.artists ?? [];
+function artistsDialog() {
+  const title = el('h2', { id: 'artiststitle' });
+  const done = el('button.btn.small', { type: 'button', onclick: () => box.close() }, t('done'));
+  const { input, found, chips, draw } = artistPicker(state.settings.artists, (list) => {
+    title.textContent = t('artistsChosen', { n: list.length });
+    store.set('artists', list);
+    send({ type: 'settings', artists: list });
+  });
+  const box = el('dialog.panel.picker', { 'aria-labelledby': 'artiststitle', onclose: () => box.remove() }, el('div.tophead', title, done), el('label.field', input), found, chips);
+  draw();
+  document.body.append(box);
+  box.showModal();
 }
 
 /** Своя аватарка у поля имени. Без фото из Spotify по ней открывается выбор котёнка. */
@@ -872,17 +902,24 @@ function lobby(fresh) {
         el('section.panel', { 'data-page': 'mode' },
             el('h2', t('mode')),
             el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
-              el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('b', t(id)), el('span', t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))))),
+              el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => {
+                send({ type: 'settings', mode: id });
+                if (id === 'artists') artistsDialog();
+              } }, el('b', t(id)), el('span', t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))))),
         el('section.panel', { 'data-page': 'setup' },
             el('h2', t('settings')),
             el('div.switches', powerSwitch('hard'), powerSwitch('duel', duelName())),
+            el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30]))),
         el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }),
             state.solo && topButton()),
         el('div.launch',
-            el('button.btn', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
+            el('button.btn', { type: 'button', 'data-start': '', onclick: () => {
+              if (state.settings.mode === 'artists' && !state.settings.artists.length) artistsDialog();
+              else send({ type: 'start' });
+            } }, t('start')),
             el('p', { 'data-wait': '' }))));
     showPage();
   }
@@ -901,6 +938,9 @@ function lobby(fresh) {
     b.classList.toggle('off', off);
     b.disabled = !state.isHost || off;
   }
+  const picked = state.settings.artists.map((a) => a.name).join(', ');
+  $('[data-value=artists] span').textContent = picked || t('artistsAbout');
+  $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
   $('[data-rounds]').hidden = isDuel(); // дуэль идёт, пока не останется один
   $('[data-hearts]').hidden = !isDuel() || state.solo;
   $('[data-start]').hidden = !state.isHost;
@@ -914,7 +954,7 @@ function lobby(fresh) {
     return;
   }
   $('[data-people]').replaceChildren(
-    ...state.players.map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), p.guest ? t('artists', { n: p.artists }) : t('tracks', { n: p.likes }))))),
+    ...state.players.map((p) => el('li', avatar(p), el('span.who', nameLines(p, p.host && t('host'), p.guest && t('guest'), p.guest ? t('nArtists', { n: p.artists }) : t('tracks', { n: p.likes }))))),
     state.players.length < 8 ? el('li.empty', el('span.ava'), t('seats', { n: 8 - state.players.length })) : '');
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
-import { Room, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
+import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { boardsOf, createRecords, unsent } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { toTracks } from '../js/spotify.js';
@@ -630,4 +630,51 @@ test('без согласия рекорды не отправляются, уд
   assert.equal(online.joined(), false);
   await online.sync({ name: 'Аня', avatar: 1, photo: null });
   assert.equal(calls.length, 2);
+});
+
+test('режим «Артисты» играет только треки выбранных и по очереди', async (t) => {
+  const music = { ...fakeMusic, artistTracks: async ({ name }) => Array.from({ length: 20 }, (_, i) => ({ title: `${name} song ${i}`, artist: name, artists: name, deezer: i + 1 })) };
+  const { client } = await setup(t, music);
+  const a = await client('anna');
+  const b = await client('boris');
+  a.send({ type: 'likes', tracks: tracks('A', 40) });
+  b.send({ type: 'settings', artists: [{ id: 9, name: 'Чужой' }] }); // выбирает только ведущий
+  a.send({ type: 'settings', mode: 'artists' });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'needArtists');
+  a.send({ type: 'settings', artists: [{ id: 1, name: 'Кино' }, { id: 2, name: 'ABBA' }] });
+  a.send({ type: 'start' });
+  const names = [];
+  for (let n = 1; n <= 4; n++) {
+    await b.until((x) => x.phase === 'play' && x.n === n);
+    for (const p of [a, b]) p.send({ type: 'answer', n, choice: 0 });
+    const m = await a.until((x) => x.phase === 'reveal' && x.n === n);
+    assert.equal(m.round.options.length, 4);
+    names.push(m.round.answer.artist);
+  }
+  assert.equal(new Set(names.slice(0, 2)).size, 2);
+  assert.deepEqual([...new Set(names)].sort(), ['ABBA', 'Кино']);
+});
+
+test('треки артистов не нашлись: возврат в комнату, а отмена загрузки ничего не ломает', async (t) => {
+  let fail = true;
+  const music = { ...fakeMusic, artistTracks: async () => { if (fail) throw new Error('нет сети'); await new Promise((r) => setTimeout(r, 30)); return tracks('X', 9); } };
+  const { client } = await setup(t, music);
+  const a = await client('anna');
+  a.send({ type: 'settings', mode: 'artists', artists: [{ id: 1, name: 'X' }] });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.key, 'noClips');
+  fail = false;
+  a.send({ type: 'start' });
+  a.send({ type: 'lobby' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(a.last.phase, 'lobby');
+});
+
+test('список артистов ограничен пятью, чужие адреса картинок не проходят', () => {
+  const raw = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: ` a${i} `, picture: i ? 'https://evil.example/x.png' : 'https://cdn-images.dzcdn.net/images/a.jpg' }));
+  const list = sanitizeArtists([...raw, null, { id: 'x', name: 'b' }]);
+  assert.equal(list.length, 5);
+  assert.deepEqual(list[0], { id: 1, name: 'a0', picture: 'https://cdn-images.dzcdn.net/images/a.jpg' });
+  assert.equal(list[1].picture, null);
 });

@@ -1,6 +1,6 @@
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'notes', 'typed', 'whose'];
+export const MODES = ['liked', 'similar', 'notes', 'typed', 'artists', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -65,6 +65,17 @@ export function sanitizeAvatar(raw) {
   return typeof raw === 'string' && raw.length < 1000 && photo.test(raw) ? raw : null;
 }
 
+/** Исполнители режима «Артисты»: их ищет ведущий, номера и картинки из Deezer. */
+export function sanitizeArtists(raw) {
+  const seen = new Map();
+  for (const item of raw.slice(0, 20)) {
+    const name = text(item?.name, 200);
+    const picture = typeof item?.picture === 'string' && item.picture.length < 500 && /^https:\/\/([\w-]+\.)*(dzcdn\.net|deezer\.com)\//.test(item.picture) ? item.picture : null;
+    if (Number.isSafeInteger(item?.id) && item.id > 0 && name) seen.set(item.id, { id: item.id, name, picture });
+  }
+  return [...seen.values()].slice(0, MAX_ARTISTS);
+}
+
 const catalogOf = (pool) => [...pool.values()].map(({ title, artist, artists }) => ({ title, artist, artists }));
 
 const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
@@ -74,7 +85,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20 };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [] };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -214,6 +225,7 @@ export class Room {
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
+        if (Array.isArray(msg.artists)) this.settings.artists = sanitizeArtists(msg.artists);
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
         if (SECONDS.includes(msg.seconds)) this.settings.seconds = msg.seconds;
@@ -259,20 +271,63 @@ export class Room {
   }
 
   start() {
-    this.pool = new Map();
+    if (this.settings.mode === 'artists') this.gatherArtists();
+    else this.begin(this.gatherLikes());
+  }
+
+  /** Треки выбранных исполнителей. Хозяин трека здесь исполнитель, поэтому они звучат по очереди. */
+  async gatherArtists() {
+    const { artists } = this.settings;
+    if (!artists.length) {
+      this.toLobby({ key: 'needArtists' });
+      return;
+    }
+    const gameId = ++this.gameId;
+    clearTimeout(this.timer);
+    Object.assign(this, { phase: 'loading', round: null, n: 0, history: [], notice: null, duel: false });
+    this.save('pool', null); // пул прошлой игры к этой не относится
+    this.broadcast();
+    const lists = await Promise.all(artists.map((a) => this.music.artistTracks(a).catch(() => null)));
+    if (gameId !== this.gameId) return;
+    if (lists.includes(null)) {
+      this.toLobby({ key: 'noClips' });
+      return;
+    }
+    const pool = new Map();
+    const byTitle = new Map();
+    lists.forEach((list, i) => {
+      for (const track of list) {
+        const title = norm(track.title);
+        const same = byTitle.get(title) ?? [];
+        if (same.some((t) => sameSong(t, track))) continue; // совместная песня двух выбранных
+        byTitle.set(title, [...same, track]);
+        const key = trackKey(track);
+        pool.set(key, { ...track, key, owners: [`artist:${artists[i].id}`], savers: new Set() });
+      }
+    });
+    this.begin(pool);
+  }
+
+  gatherLikes() {
+    const pool = new Map();
     for (const p of this.online()) {
       for (const [key, { saved, ...track }] of p.likes) {
-        if (!this.pool.has(key)) this.pool.set(key, { ...track, key, owners: [], savers: new Set() });
-        this.pool.get(key).owners.push(p.id);
-        if (saved) this.pool.get(key).savers.add(p.id);
+        if (!pool.has(key)) pool.set(key, { ...track, key, owners: [], savers: new Set() });
+        pool.get(key).owners.push(p.id);
+        if (saved) pool.get(key).savers.add(p.id);
       }
     }
     // Чужой лайк на любимого артиста гостя тоже его музыка, иначе в «Чей лайк» верный ответ засчитался бы как ошибка.
     for (const p of this.online()) {
-      for (const t of p.artists.size ? this.pool.values() : []) {
+      for (const t of p.artists.size ? pool.values() : []) {
         if (p.artists.has(norm(t.artist)) && !t.owners.includes(p.id)) t.owners.push(p.id);
       }
     }
+    return pool;
+  }
+
+  begin(pool) {
+    this.pool = pool;
     if (this.pool.size < MIN_TRACKS) {
       this.toLobby({ key: 'needTracks', n: MIN_TRACKS });
       return;
@@ -402,7 +457,7 @@ export class Room {
   }
 
   async likedRound({ track }) {
-    const media = await this.music.preview(track);
+    const media = (track.deezer && await this.music.previewById(track.deezer)) || await this.music.preview(track);
     if (!media) return null;
     const spare = () => this.music.similar(track);
     let answer = track;
