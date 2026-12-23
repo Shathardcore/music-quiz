@@ -1,9 +1,10 @@
-import { aim, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
+import { aim, ampsOf, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
 
-const TIMES = { aim: 12_000, turn: 3000, cell: 1700, away: 700, pause: 700, fight: 3500, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
+const TIMES = { aim: 12_000, turn: 3000, cell: 1700, away: 700, pause: 700, fight: 3500, gains: 1600, eachFight: 1700, crowdFight: 1300, intro: 15_000 };
+const MAX_EXTRA = 10; // столько дополнительных треков за ход, потом клетка остаётся у хозяина
 const RANDOM = (list) => list[Math.floor(Math.random() * list.length)];
 
-/** Партия «Захвата» внутри комнаты. Ход: выбор целей (на войне), мини-раунд по треку от каждого, раздел или бои. */
+/** Партия «Захвата» внутри комнаты. Ход: выбор целей (на войне), мини-раунд по треку от каждого, при ничьих дополнительные треки, раздел или бои. */
 export class Campaign {
   /** seats: кто играет, music: чьи треки звучат, teams: {id: команда} или null. */
   constructor(room, { seats, music, shuffle, teams = null }, times = {}) {
@@ -13,10 +14,13 @@ export class Campaign {
     if (teams) order = shuffle([...new Set(Object.values(teams))]).flatMap((n) => order.filter((id) => teams[id] === n)); // замки команды стоят рядом
     this.data = {
       board: createBoard(order, teams),
-      stage: 'start', // start, intro, aim, tracks, share, fight
+      stage: 'start', // start, intro, aim, tracks, extra, share, fight
       perTurn: music.length,
       lineup: Array.from({ length: turnsFor(seats.length) }, () => shuffle(music)).flat(), // хозяин каждого трека партии
-      sums: {},
+      heard: 0, // сколько из них уже прозвучало
+      sums: {}, // верные ответы в мини-раунде
+      duels: [], // бои этого хода: сразу после мини-раунда и пока идут дополнительные треки
+      extra: 0, // сколько дополнительных треков прозвучало в этом ходу
       order: [], // места в последнем мини-раунде
       quota: {}, // сколько клеток досталось каждому в этом разделе
       claimed: [], // какие клетки уже взяты в этом разделе
@@ -46,19 +50,23 @@ export class Campaign {
       return true;
     }
     if (data.stage === 'tracks') {
-      if (room.n < board.turn * data.perTurn) return false;
+      if (data.heard < board.turn * data.perTurn) return false;
       if (isSharing(board)) {
         data.order = this.bySum();
-        shareOut(board, data.order);
+        shareOut(board, data.order, data.sums);
         data.quota = { ...board.quota };
         data.claimed = [];
         this.openShare();
-      } else {
-        fight(board, data.sums);
-        this.settle();
-        data.stage = 'fight';
-        this.show('fight', this.times.fight + this.fightStep() * board.fights.length, () => room.nextRound(room.gameId));
+        return true;
       }
+      data.duels = openFights(board, data.sums);
+      data.stage = 'extra';
+    }
+    if (data.stage === 'extra') {
+      const here = (id) => Boolean(room.players.get(id)?.send);
+      for (const f of data.duels) if (f.won === null && (data.extra >= MAX_EXTRA || (!here(f.by) && !here(f.owner)))) f.won = false;
+      if (this.fighters().length) return false;
+      this.openFight();
       return true;
     }
     if (data.stage === 'share' && !shared(board)) { // ведущий обновил страницу посреди раздела
@@ -72,11 +80,94 @@ export class Campaign {
       }
       board.turn++;
       data.sums = {};
+      data.duels = [];
+      data.extra = 0;
       data.stage = isSharing(board) ? 'tracks' : 'aim';
     }
     if (data.stage === 'tracks') return false;
     this.show('aim', this.times.aim, () => this.closeAim());
     return true;
+  }
+
+  openFight() {
+    const { board, data, times, room } = this;
+    fight(board, data.duels);
+    this.settle();
+    data.stage = 'fight';
+    this.show('fight', times.fight + this.fightStep() * board.fights.length + (board.gains.length ? times.gains : 0), () => room.nextRound(room.gameId));
+  }
+
+  /** Чей бой ещё не решён. */
+  fighters() {
+    return [...new Set(this.data.duels.filter((f) => f.won === null).flatMap((f) => [f.by, f.owner]))];
+  }
+
+  get isExtra() {
+    return this.data.stage === 'extra';
+  }
+
+  /** Кто отвечает на трек: все, а на дополнительный только те, у кого ничья. */
+  answers(id) {
+    return this.isExtra ? this.fighters().includes(id) : this.plays(id);
+  }
+
+  /** Сколько неверных вариантов убирают усилители игрока: они работают на войне. */
+  muted(id) {
+    return this.answers(id) && !isSharing(this.board) ? ampsOf(this.board, id) : 0;
+  }
+
+  /** Чей трек звучит следующим в мини-раунде. */
+  get nextOwner() {
+    return this.data.lineup[this.data.heard];
+  }
+
+  /** Готовит музыку заранее: следующий трек партии и дополнительный на случай ничьей. */
+  queue() {
+    const { board, data, room } = this;
+    if (!this.isExtra) room.next = data.heard + 1 < data.lineup.length ? room.prepare(data.lineup[data.heard + 1]) : Promise.resolve(null);
+    const lastTrack = data.heard + 1 === board.turn * data.perTurn;
+    if (this.isExtra || (lastTrack && !isSharing(board))) this.spare = room.next.then(() => this.prepareExtra(this.isExtra ? data.extra + 1 : 0));
+  }
+
+  /** n: который это дополнительный трек, чтобы бьющиеся чередовались. */
+  prepareExtra(n) {
+    const { room } = this;
+    const ids = this.isExtra ? this.fighters() : this.board.ids;
+    return room.prepareExtra(ids, this.board.turn + n);
+  }
+
+  /** Следующий трек: из мини-раунда или дополнительный. */
+  async nextTrack() {
+    if (!this.isExtra) return this.room.next;
+    this.spare ??= this.prepareExtra(this.data.extra);
+    const round = await this.spare;
+    this.spare = null;
+    return round;
+  }
+
+  /** Дополнительного трека не нашлось: клетки остаются у хозяев. */
+  giveUp() {
+    for (const f of this.data.duels) f.won ??= false;
+    this.openFight();
+  }
+
+  /** Ответ показан: right это множество тех, кто угадал. */
+  scored(right) {
+    const { data } = this;
+    if (!this.isExtra) {
+      data.heard++;
+      for (const id of this.board.ids) data.sums[id] = (data.sums[id] ?? 0) + (right.has(id) ? 1 : 0);
+      return;
+    }
+    data.extra++;
+    for (const f of data.duels) {
+      f.fresh = false;
+      if (f.won !== null) continue;
+      const [mine, theirs] = [right.has(f.by), right.has(f.owner)];
+      f.score = [f.score[0] + mine, f.score[1] + theirs];
+      f.fresh = true; // решался на этом треке
+      if (mine !== theirs) f.won = mine;
+    }
   }
 
   /** Время на один бой: когда их много, они чуть быстрее. */
@@ -94,14 +185,11 @@ export class Campaign {
     this.room.broadcast();
   }
 
+  /** Очередь на разделе: у кого больше верных ответов, а при равенстве у кого меньше земли. Дальше жребий. */
   bySum() {
     const { sums, board } = this.data;
-    const ms = (id) => this.room.players.get(id)?.stats.ms ?? 0;
-    return [...board.ids].sort((a, b) => (sums[b] ?? 0) - (sums[a] ?? 0) || ms(a) - ms(b));
-  }
-
-  addPoints(id, points) {
-    this.data.sums[id] = (this.data.sums[id] ?? 0) + points;
+    const lot = new Map(board.ids.map((id) => [id, Math.random()]));
+    return [...board.ids].sort((a, b) => (sums[b] ?? 0) - (sums[a] ?? 0) || landScore(board, a) - landScore(board, b) || lot.get(a) - lot.get(b));
   }
 
   /** Очки в таблице: земля. */
@@ -185,7 +273,7 @@ export class Campaign {
 
   places() {
     const { board, room } = this;
-    const music = (id) => room.players.get(id)?.stats.points ?? 0;
+    const music = (id) => room.players.get(id)?.stats.right ?? 0;
     if (board.teams) {
       const teams = teamRanking(board, music);
       const place = (id) => 1 + teams.slice(0, teams.findIndex((team) => team.includes(id))).flat().length;
@@ -204,16 +292,19 @@ export class Campaign {
     const picking = this.plays(p.id) && (phase === 'aim' ? targets(board, p.id) : phase === 'share' && p.id === this.picker ? claims(board, p.id) : []);
     const raid = ([by, to]) => ({ by: shown(by), to, from: sourceOf(board, by, to) });
     return {
-      radius: board.radius,
       cells: Object.entries(board.cells).map(([key, c]) => ({ key, ...c, owner: c.owner && shown(c.owner) })),
       sharing: isSharing(board),
       turn: isSharing(board) ? { n: board.turn, of: null } : warTurn(board),
-      track: { n: Math.max(1, room.n - (board.turn - 1) * data.perTurn), of: data.perTurn },
+      track: { n: Math.min(data.perTurn, Math.max(1, data.heard - (board.turn - 1) * data.perTurn + (phase === 'reveal' ? 0 : 1))), of: data.perTurn },
+      extra: this.isExtra ? Math.max(1, data.extra + (phase === 'reveal' ? 0 : 1)) : 0,
       lords: Object.fromEntries(Object.keys(board.lords).map((id) => [shown(id), shown(lordOf(board, id))])),
       sums: Object.fromEntries(board.ids.map((id) => [shown(id), data.sums[id] ?? 0])),
       seats: board.ids.map(shown),
       raids: phase === 'fight' ? [] : Object.entries(board.aims).map(raid),
+      duels: this.isExtra ? data.duels.map((f) => ({ ...f, by: shown(f.by), owner: shown(f.owner) })) : [],
       fights: phase === 'fight' ? board.fights.map((f) => ({ ...f, by: shown(f.by), owner: shown(f.owner) })) : [],
+      gains: phase === 'fight' ? board.gains.map((g) => ({ ...g, id: shown(g.id) })) : [],
+      goal: board.goals[p.id] ?? null, // тайное: каждый видит только своё
       picking: picking || [],
       ready: phase === 'intro' ? [...this.ready].map(shown) : [],
       // Раздел: очередь, кто сколько клеток берёт и сколько осталось, кто ходит, что уже взято.

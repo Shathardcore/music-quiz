@@ -1,7 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
-import { FIGHT_START, castleSvg, createField } from './field.js';
+import { FIGHT_START, castleSvg, createField, pointSvg } from './field.js';
 import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
@@ -929,7 +929,7 @@ function cassette() {
 }
 
 const self = () => state.players.find((p) => p.id === state.me);
-const isWatching = (p) => (state.field ? !state.field.seats.includes(p.id) : state.duel && !p.hearts && !p.lost); // выбыл в прошлых раундах или вошёл посреди дуэли
+const isWatching = (p) => (state.field ? !state.field.seats.includes(p.id) || (state.round && state.field.extra > 0 && !tied().some((f) => [f.by, f.owner].includes(p.id))) : state.duel && !p.hearts && !p.lost); // выбыл в прошлых раундах или вошёл посреди дуэли
 
 /** Сердечки дуэли. Только что потерянное отрывается и падает. В таблице больше трёх не помещается, там одно и число. */
 function hearts({ hearts: left, lost }, short = false) {
@@ -948,12 +948,12 @@ const steps = (n) => el('span.steps', { 'aria-hidden': 'true' }, Array.from({ le
 
 /** «Захват»: из чего состоит ход и что идёт сейчас. */
 function turnSteps() {
-  const { track, sharing } = state.field;
+  const { track, sharing, extra } = state.field;
   const { phase } = state;
   const at = { aim: 0, share: 2, fight: 2 }[phase] ?? 1;
   const step = (name, i, ...more) => el(`span.step${i === at ? '.now' : i < at ? '.past' : ''}`, t(name), more);
   return el('span.turnsteps', { 'aria-hidden': 'true' }, !sharing && step('stepAim', 0),
-    step('stepTracks', 1, at === 1 && el('b', `${track.n}/${track.of}`)), step(sharing ? 'stepShare' : 'stepFight', 2));
+    extra ? step('stepExtra', 1, el('b', String(extra))) : step('stepTracks', 1, at === 1 && el('b', `${track.n}/${track.of}`)), step(sharing ? 'stepShare' : 'stepFight', 2));
 }
 
 function turnCounter() {
@@ -1593,22 +1593,38 @@ function howTo() {
     return el('li', pic, el('span', el('b', t(title)), t(about)));
   };
   const note = '<svg viewBox="0 0 40 40"><path d="M15 30V9l17-4v21" fill="none" stroke="#a8cf62" stroke-width="3.500" stroke-linejoin="round"/><ellipse cx="11" cy="30" rx="5.500" ry="4.500" fill="#a8cf62"/><ellipse cx="28" cy="26" rx="5.500" ry="4.500" fill="#a8cf62"/></svg>';
-  return el('ul.howto', row(note, 'howSum', 'howSumAbout'), row(swords('foe').innerHTML, 'howRaid', 'howRaidAbout'), row(castleSvg(1), 'howCastle', 'howCastleAbout'),
+  return el('ul.howto', row(note, 'howSum', 'howSumAbout'), row(swords('foe').innerHTML, 'howRaid', 'howRaidAbout'), row(castleSvg(1), 'howCastle', 'howCastleAbout'), row(pointSvg('record'), 'howPoints', 'howPointsAbout'),
     el('li', el('button.btn', { type: 'button', 'data-ready': '', onclick: () => send({ type: 'tap', key: 'ready' }) }, t('understood'))));
 }
 
-/** Бои хода по порядку: у кого сумма больше, тот и победил. Строка открывается вместе с боем на поле. */
-function duels() {
-  const { fights, sums, step } = state.field;
-  const side = (id, won) => {
-    const p = state.players.find((q) => q.id === id);
-    return el(`span.side${won ? '.won' : ''}`, avatar(p), el('span.nick', p.name), el('b', String(sums[id] ?? 0)));
+/** Что дают особые клетки этого поля и тайное задание игрока. */
+function bonuses() {
+  const { cells, goal } = state.field;
+  const row = (art, ...text) => {
+    const pic = el('span.art3', { 'aria-hidden': 'true' });
+    pic.innerHTML = art;
+    return el('li', pic, el('span', ...text));
   };
-  const left = performance.now() - (fightsEnd - fights.length * step);
+  const star = '<svg viewBox="-30 -30 60 60"><path d="M0-26L8-9 26-7 12 5 16 23 0 14-16 23-12 5-26-7-8-9z" fill="#e9c85c"/></svg>';
+  return el('ul.bonuses', goal && goal.done < goal.need && row(star, t(`goal_${goal.kind}`), el('b', ` ${goal.done}/${goal.need}`)),
+    ['record', 'amp', 'shop'].filter((kind) => cells.some((c) => c.point === kind)).map((kind) => row(pointSvg(kind), t(`point_${kind}`))));
+}
+
+/** Бои, которые решают на этом дополнительном треке. */
+const tied = () => state.field.duels.filter((f) => (state.phase === 'reveal' ? f.fresh : f.won === null));
+
+/** Бои хода по порядку: у кого больше верных, тот и победил. Строка открывается вместе с боем на поле. */
+function duels(fights = state.field.fights) {
+  const { step } = state.field;
+  const side = (id, won, n) => {
+    const p = state.players.find((q) => q.id === id);
+    return el(`span.side${won ? '.won' : ''}`, avatar(p), el('span.nick', p.name), el('b', String(n)));
+  };
+  const left = state.phase === 'fight' ? performance.now() - (fightsEnd - fights.length * step) : Infinity;
   return el(`ul.duels${fights.length > 4 ? '.many' : ''}`, fights.map((x, i) => {
-    const row = el('li', side(x.by, x.won), swords(x.won ? 'foe' : 'raider'), side(x.owner, !x.won));
+    const row = el('li', side(x.by, x.won, x.score[0]), swords(x.won ? 'foe' : 'raider'), side(x.owner, x.won === false, x.score[1]));
     row.classList.toggle('mine', [x.by, x.owner].includes(state.me));
-    row.style.animationDelay = `${i * step - left}ms`;
+    row.style.animationDelay = `${Math.max(-1000, i * step - left)}ms`;
     return row;
   }));
 }
@@ -1632,7 +1648,7 @@ function fieldStep(fresh) {
     }
     const count = el('span.big', { 'aria-hidden': 'true' });
     gameScreen(disc(phase === 'fight' ? drawing('span.big', letterG()) : count, phase === 'fight' ? null : countdownRing(field.leftMs, field.fullMs)), null,
-      [el('div.verdict', { 'aria-live': 'polite' }), phase === 'fight' ? duels() : phase === 'intro' && howTo()]);
+      [el('div.verdict', { 'aria-live': 'polite' }), phase === 'fight' ? duels() : phase === 'intro' ? howTo() : bonuses()]);
     if (phase !== 'fight') {
       const end = performance.now() + field.leftMs;
       const update = () => {
@@ -1662,6 +1678,7 @@ let fightTimer;
 /** Зачем сейчас угадывать: против кого бой или сколько будет земли. */
 function whyGuess() {
   if (state.field.sharing) return t('sumForLand');
+  if (state.field.extra) return t('tieWith', { names: [...new Set(tied().filter((f) => [f.by, f.owner].includes(state.me)).map((f) => nameOf(f.by === state.me ? f.owner : f.by)))].join(', ') });
   const { rival, raiders } = clash();
   return [rival && t('yourTarget', { name: nameOf(rival) }), raiders.length && t('underAttack', { names: raiders.map(nameOf).join(', ') })].filter(Boolean).join('. ');
 }
@@ -1669,10 +1686,20 @@ function whyGuess() {
 function verdict() {
   const r = state.round;
   const { gained = 0, base, multiplier } = state.players.find((p) => p.id === state.me) ?? {};
+  if (state.field?.extra) return extraVerdict();
   if (isWatching(self())) return t('watching');
   if (r.bluff) return gained ? t('bluffWorked', { n: gained }) : t('bluffFailed');
   if (r.mine === null) return t('timeUp');
   return r.correct.includes(r.mine) ? (multiplier > 1 ? `${t('right')} ${base} ${times(multiplier)} = ${gained}` : `${t('right')} +${gained}`) : t('miss');
+}
+
+/** Чем дополнительный трек кончился для ничьих игрока, а для зрителя для всех. */
+function extraVerdict() {
+  const mine = tied().filter((f) => isWatching(self()) || [f.by, f.owner].includes(state.me));
+  if (mine.some((f) => f.won === null)) return t('stillTie');
+  if (isWatching(self())) return t('tieOver');
+  const results = new Set(mine.map((f) => f.won === (f.by === state.me)));
+  return t(results.size > 1 ? 'tieOver' : results.has(true) ? 'tieWon' : 'tieLost');
 }
 
 /** Чем раунд кончился для дуэли, если случилось важное. */
@@ -1690,6 +1717,7 @@ function originText({ kind, names, savers, fans, artist }) {
 }
 
 function question(r) {
+  if (state.field?.extra && isWatching(self())) return [el('p.big', t('tie')), el('p', t('tieAbout'))];
   if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
@@ -1791,7 +1819,7 @@ function round(fresh) {
           playing ? question(r) : [el('p.big', verdict()), el('p', duelText() || originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
-        playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.kind === 'typed' && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         !playing && state.solo && el('button.btn', { type: 'button', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
       ]);
     if (playing) {
@@ -1839,7 +1867,14 @@ function round(fresh) {
   if (typing?.isConnected && fresh && matchMedia('(pointer: fine)').matches) typing.querySelector('input').focus({ preventScroll: true });
   app.querySelectorAll('.answer').forEach((b, i) => {
     const right = r.correct?.includes(i) ?? false;
-    b.disabled = !playing || r.mine !== null || isWatching(self());
+    const muted = r.muted.includes(i);
+    if (muted && !b.querySelector('.amp')) {
+      const icon = el('span.amp', { title: t('ampWorks') });
+      icon.innerHTML = pointSvg('amp');
+      b.querySelector('.picks').before(icon);
+    }
+    b.disabled = !playing || r.mine !== null || muted || isWatching(self());
+    b.classList.toggle('muted', muted);
     b.classList.toggle('mine', r.mine === i && !right);
     b.classList.toggle('right', right);
     b.classList.toggle('faded', !playing && !right && r.mine !== i);

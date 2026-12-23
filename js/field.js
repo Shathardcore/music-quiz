@@ -98,6 +98,13 @@ function token(p, size = 1) {
   return `<g transform="scale(${size})"><ellipse cx="3" cy="6" rx="21" ry="20" fill="#0b1209" opacity=".4"/><circle r="21" fill="url(#fbrass)" stroke="${INK}" stroke-width="1.600"/><circle r="17" fill="${PAINT[p.color][0]}"/><g clip-path="url(#fround)">${inside}</g><circle r="17" fill="none" stroke="${INK}" stroke-width="1.400"/><path d="M-13-13A18.500 18.500 0 0 1 4-18.500" fill="none" stroke="#fffbe0" stroke-width="1.800" stroke-linecap="round"/></g>`;
 }
 
+/** Особые клетки: золотая пластинка, усилитель и мастерская. */
+const POINT = {
+  record: `<ellipse cx="4" cy="8" rx="31" ry="28" fill="#0b1209" opacity=".32"/><circle r="29" fill="url(#fbrass)" stroke="${INK}" stroke-width="2"/><g fill="none" stroke="#7a5d16" stroke-opacity=".55" stroke-width="1.300"><circle r="24.500"/><circle r="20.500"/><circle r="16.500"/></g><path d="M-22-10A24 24 0 0 1-8-22.500L-3-9A10 10 0 0 0-9-4z" fill="#fffbe0" opacity=".6"/><path d="M22 10A24 24 0 0 1 8 22.500L3 9A10 10 0 0 0 9 4z" fill="#fffbe0" opacity=".35"/><circle r="11" fill="#a2384b" stroke="${INK}" stroke-width="1.600"/><circle r="2.800" fill="${INK}"/>`,
+  amp: `<ellipse cx="4" cy="24" rx="32" ry="8" fill="#0b1209" opacity=".32"/><path d="M-10-24q10-9 20 0" fill="none" stroke="${INK}" stroke-width="5.500" stroke-linecap="round"/><path d="M-10-24q10-9 20 0" fill="none" stroke="#e9c85c" stroke-width="2.500" stroke-linecap="round"/><rect x="-27" y="-24" width="54" height="48" rx="6" fill="#5b3a22" stroke="${INK}" stroke-width="2"/><path d="M-24-20q2-2 5-2h36" fill="none" stroke="#c08f5f" stroke-width="2" stroke-linecap="round"/><rect x="-22" y="-19" width="44" height="9" rx="2.500" fill="url(#fbrass)" stroke="${INK}" stroke-width="1.300"/><g fill="${INK}"><circle cx="-15" cy="-14.500" r="2.400"/><circle cx="-7" cy="-14.500" r="2.400"/><circle cx="1" cy="-14.500" r="2.400"/></g><circle cx="15" cy="-14.500" r="2.400" fill="#d6455d" stroke="${INK}"/><rect x="-22" y="-7" width="44" height="27" rx="3" fill="url(#fstone)" stroke="${INK}" stroke-width="1.300"/><circle cy="6.500" r="11.500" fill="#2a3322" stroke="${INK}" stroke-width="1.300"/><circle cy="6.500" r="7.500" fill="none" stroke="#7d9c60" stroke-width="1.300"/><circle cy="6.500" r="3.500" fill="#a8cf62"/>`,
+  shop: `<ellipse cx="3" cy="23" rx="31" ry="8" fill="#0b1209" opacity=".32"/><path d="M-13 23l5-11h16l5 11q-13 4-26 0z" fill="#6f7a78" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/><path d="M-30-2q10 0 13-5h39v9q-9 1-12 10H-9Q-12 3-30-2z" fill="#a9b6b2" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/><path d="M-15-4.500h34" stroke="#eef4ef" stroke-width="2" stroke-linecap="round"/><g transform="rotate(34 8 -14)"><path d="M5.500-13h5v30q-2.500 2-5 0z" fill="#8a5a33" stroke="${INK}" stroke-width="1.600"/><path d="M-7-25h27l4 6-4 6H-7z" fill="url(#fbrass)" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/></g>`,
+};
+
 const FRAME = `<path d="${FACE}" fill="none" stroke="${INK}" stroke-width="9" stroke-linejoin="round"/><path d="${FACE}" fill="none" stroke="#fff6cf" stroke-width="5" stroke-linejoin="round"/>`;
 const SHIELD = '<path d="M0-20L17-13V0C17 12 9 18 0 22-9 18-17 12-17 0V-13z" fill="url(#fbrass)" stroke="#1a2414" stroke-width="2" stroke-linejoin="round"/><path d="M0-14V16M-11-2H11" stroke="#7a5d16" stroke-width="2"/>';
 
@@ -111,10 +118,17 @@ function arrow({ by, from, to, side }) {
 }
 
 /** Счёт боя на клетке: слева нападающий, справа хозяин. */
-function score({ to, won, castle: onCastle }, [mine, theirs]) {
+function score({ to, won, castle: onCastle, score: [mine, theirs] }) {
   const [x, y] = at(to);
   const half = (n, dx, best) => `<text x="${dx}" y="6.500" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="18" fill="${best ? INK : '#7c7450'}">${n}</text>`;
   return `<g transform="translate(${f(x)} ${f(y + (onCastle ? -8 : 25))})"><g class="move"><rect x="-42" y="-14" width="84" height="28" rx="8" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><path d="${won ? 'M-39-11H0V11H-39z' : 'M0-11H39V11H0z'}" fill="#a8cf62"/>${half(mine, -20, won)}${half(theirs, 20, !won)}<path d="M0-13V13" stroke="${INK}" stroke-width="1.600"/></g></g>`;
+}
+
+/** Что дала особая клетка или задание: всплывает после боёв. */
+function gain({ kind, to, n }) {
+  const [x, y] = at(to);
+  const art = { record: POINT.record, shop: POINT.shop, goal: `<path d="M0-26L8-9 26-7 12 5 16 23 0 14-16 23-12 5-26-7-8-9z" fill="url(#fbrass)" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>` }[kind];
+  return `<g transform="translate(${f(x)} ${f(y - 14)})"><g class="move"><rect x="-37" y="-17" width="74" height="34" rx="17" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><g transform="translate(-17 0) scale(.46)">${art}</g><text x="14" y="7" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="20" fill="${INK}">+${n ?? 1}</text></g></g>`;
 }
 
 export const FIGHT_START = 700; // с такой задержкой начинается первый бой
@@ -132,7 +146,7 @@ export function createField() {
   box.className = 'fieldbox';
   let layers; // {имя слоя: Map(ключ → {html, node})}
   let shown = new Map(); // клетки, как их видно сейчас
-  let radius;
+  let shape; // какие клетки на поле: по ним подобран размер рисунка
   let timers = [];
   let battle = null; // ход, бои которого уже показаны
 
@@ -159,11 +173,14 @@ export function createField() {
     }
   }
 
+  const shapeOf = (field) => field.cells.map((c) => c.key).join(' ');
   function start(field) {
-    radius = field.radius;
-    const w = WIDE * (radius + 0.5) + 4;
-    const h = R * (1.5 * radius + 1);
-    box.innerHTML = `<svg viewBox="${f(-w)} ${f(-h - 20)} ${f(2 * w)} ${f(2 * h + 36)}">${DEFS}<g class="tiles"/><g class="over frames"/><g class="over things"/><g class="over raids"/><g class="over scores"/></svg>`;
+    shape = shapeOf(field);
+    const spots = field.cells.map((c) => at(c.key));
+    const range = (i, pad) => [Math.min(...spots.map((p) => p[i])) - pad, Math.max(...spots.map((p) => p[i])) + pad];
+    const [left, right] = range(0, WIDE / 2 + 4);
+    const [top, bottom] = range(1, R);
+    box.innerHTML = `<svg viewBox="${f(left)} ${f(top - 20)} ${f(right - left)} ${f(bottom - top + 36)}">${DEFS}<g class="tiles"/><g class="over frames"/><g class="over things"/><g class="over raids"/><g class="over scores"/></svg>`;
     layers = Object.fromEntries(['tiles', 'frames', 'things', 'raids', 'scores'].map((name) => [name, { node: box.querySelector(`.${name}`), parts: new Map() }]));
     shown = new Map();
   }
@@ -188,6 +205,7 @@ export function createField() {
       let art = '';
       if (c.castle) art = `<g transform="translate(0 3)">${castle(c.p.color, c.towers)}<g transform="translate(0 17)">${token(c.p, 0.66)}</g></g>`;
       else if (c.ruin) art = ruin(c.p.color);
+      else if (c.point) art = `<g transform="translate(0 ${c.taken ? 3 : -2})">${POINT[c.point]}</g>${c.taken ? banner(c.p.color, 22, -8, 0.8) : ''}`;
       else if (c.taken) art = banner(c.p.color, -8, 14);
       else if (!c.p) art = sprig(c.key);
       return `<g transform="translate(${f(x)} ${f(y)})"><g class="move">${art}</g></g>`;
@@ -245,7 +263,7 @@ export function createField() {
         for (const { node } of layers.raids.parts.values()) node.classList.remove('now');
         raid()?.classList.add('now');
         spot(x.to);
-        scores.set(x.to, score(x, [field.sums[x.by] ?? 0, field.sums[x.owner] ?? 0]));
+        scores.set(x.to, score(x));
         layer('scores', [...scores], { added: (key, node) => play(node, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 250 }), changed: (key, node) => play(node, [{ transform: 'scale(.6)' }, { transform: 'none' }], { duration: 250 }) });
       });
       later(begin + field.step * 0.45, () => {
@@ -272,13 +290,19 @@ export function createField() {
       box.classList.remove('busy');
       spot(null);
       paint(field.cells, players, options);
+      if (!field.gains.length) return;
+      const height = {}; // две награды на одной клетке стоят друг над другом
+      layer('scores', field.gains.filter((g) => g.to).map((g, i) => {
+        const up = (height[g.to] = (height[g.to] ?? -1) + 1);
+        return [`gain:${i}`, `<g transform="translate(0 ${-36 * up})">${gain(g)}</g>`];
+      }), { added: (key, node) => play(node, [{ transform: 'translateY(18px) scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }]) });
     });
   }
 
   return {
     node: box,
     draw(field, players, options = {}) {
-      if (radius !== field.radius) start(field);
+      if (shape !== shapeOf(field)) start(field);
       const now = field.fights.length ? field.turn.n : null;
       if (now !== null && now === battle) return; // бои этого хода уже идут
       timers.forEach(clearTimeout);
@@ -293,10 +317,13 @@ export function createField() {
       spot(options.chosen);
       showClaims(field.share?.claimed ?? [], players);
       showRaids(field.raids, players);
-      for (const [key, { node }] of layers.raids.parts) node.classList.toggle('away', Boolean(options.faint) && !key.startsWith(`${options.mine}:`)); // пока игрок выбирает, чужие стрелки не отвлекают
+      // Пока игрок выбирает, чужие стрелки не отвлекают, а на дополнительном треке видны только нерешённые бои.
+      const over = new Set(field.duels.filter((x) => x.won !== null).map((x) => `${x.by}:${x.to}`));
+      for (const [key, { node }] of layers.raids.parts) node.classList.toggle('away', over.has(key) || (Boolean(options.faint) && !key.startsWith(`${options.mine}:`)));
     },
   };
 }
 
 /** Замок отдельно от поля: для кнопки режима и подсказок. */
 export const castleSvg = (color, towers = 3) => `<svg viewBox="-46 -66 92 104" aria-hidden="true">${DEFS}${castle(color, towers)}</svg>`;
+export const pointSvg = (kind) => `<svg viewBox="-36 -36 72 72" aria-hidden="true">${DEFS}${POINT[kind]}</svg>`;
