@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aim, allies, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, targets, teamRanking, turnsFor } from '../js/board.js';
+import { aim, allies, ampsOf, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, openFights, ranking, shareOut, shared, targets, teamRanking, turnsFor } from '../js/board.js';
 
 const ids = (n) => ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].slice(0, n);
 const castleOf = (b, id) => Object.keys(b.cells).find((k) => b.cells[k].castle && b.cells[k].owner === id);
+
+/** Ход войны, где ничьи сразу остаются за хозяином. */
+const war = (b, sums) => fight(b, openFights(b, sums).map((f) => ({ ...f, won: f.won ?? false })));
 
 /** Поле после раздела: землю берут по кругу. */
 function divided(n) {
   const b = createBoard(ids(n));
   for (b.turn = 1; b.turn <= 2; b.turn++) {
-    shareOut(b, ids(n));
+    shareOut(b, ids(n), {});
     while (!shared(b)) for (const id of ids(n)) if (claims(b, id).length) claim(b, id, claims(b, id)[0]);
   }
   return b;
@@ -20,7 +23,7 @@ for (let n = 2; n <= 8; n++) {
     const b = createBoard(ids(n));
     assert.equal(Object.values(b.cells).filter((c) => c.castle).length, n);
     b.turn = 1;
-    shareOut(b, ids(n));
+    shareOut(b, ids(n), Object.fromEntries(ids(n).map((id, i) => [id, n - i])));
     const quota = ids(n).map((id) => b.quota[id]);
     assert.ok(quota[0] > quota.at(-1) && quota.at(-1) > 0, String(quota));
     assert.equal(claim(b, 'a', castleOf(b, 'b')), false);
@@ -39,13 +42,14 @@ test('нападать можно только на соседей, вдвоём
   assert.ok(aim(b, 'a', targets(b, 'a')[0]), 'до начала мини-раунда можно передумать');
 });
 
-test('бой решает сумма очков, при равенстве клетка остаётся у хозяина', () => {
-  for (const [mine, theirs, won, bonus] of [[151, 150, true, 0], [150, 150, false, 1], [0, 0, false, 0]]) {
+test('бой решает число верных ответов', () => {
+  for (const [mine, theirs, won, bonus] of [[3, 2, true, 0], [2, 2, false, 1], [0, 0, false, 0]]) {
     const b = divided(2);
+    for (const cell of Object.values(b.cells)) delete cell.point;
     const key = targets(b, 'a').find((k) => !b.cells[k].castle);
     const before = landScore(b, 'a');
     aim(b, 'a', key);
-    fight(b, { a: mine, b: theirs });
+    war(b, { a: mine, b: theirs });
     assert.equal(b.cells[key].owner, won ? 'a' : 'b');
     assert.equal(landScore(b, 'a') - before, won ? 4 : 0);
     assert.equal(b.bonus.b, bonus);
@@ -60,7 +64,7 @@ test('после третьей башни земли переходят поб�
   for (let i = 0; i < 3; i++) {
     assert.equal(b.cells[castle].towers, 3 - i);
     assert.ok(aim(b, 'a', castle));
-    fight(b, { a: 200, b: 100 });
+    war(b, { a: 200, b: 100 });
   }
   assert.equal(b.fights[0].fell, true);
   assert.equal(lordOf(b, 'b'), 'a');
@@ -72,7 +76,7 @@ test('после третьей башни земли переходят поб�
 
   const key = targets(b, 'b').find((k) => !b.cells[k].castle);
   aim(b, 'b', key);
-  fight(b, { b: 300, c: 10 });
+  war(b, { b: 300, c: 10 });
   assert.equal(b.cells[key].owner, 'a', 'помощник добывает землю победителю');
   const places = ranking(b, () => 0);
   assert.equal(places.indexOf('b'), places.indexOf('a') + 1);
@@ -81,7 +85,7 @@ test('после третьей башни земли переходят поб�
   const home = castleOf(b, 'a');
   b.cells[home].towers = 1;
   b.aims = { c: home };
-  fight(b, { c: 300, a: 1 });
+  war(b, { c: 300, a: 1 });
   assert.equal(lordOf(b, 'b'), 'c');
   assert.ok(oneSideLeft(b));
 });
@@ -99,7 +103,7 @@ test('павший помогает своей команде, а команда
     const castle = castleOf(b, owner);
     b.cells[castle].towers = 1;
     b.aims = { [by]: castle };
-    fight(b, { [by]: 200, [owner]: 100 });
+    war(b, { [by]: 200, [owner]: 100 });
   };
   take('a', 'c');
   assert.equal(lordOf(b, 'c'), 'd');
@@ -122,6 +126,49 @@ test('очки команды: среднее на игрока, меньшей 
   assert.equal(landScore(b, 'a'), 10);
   assert.equal(landScore(b, 'd'), 10);
   b.turn = 1;
-  shareOut(b, ['a', 'd', 'b', 'e', 'c']);
+  shareOut(b, ['a', 'd', 'b', 'e', 'c'], { a: 3, d: 2, b: 2, e: 2, c: 1 });
   assert.ok(b.quota.d > b.quota.b);
+});
+
+test('места на поле равны: соседей у замков поровну, до ближних замков и до пластинки одинаково', () => {
+  const dirs = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+  for (let n = 2; n <= 8; n++) {
+    const b = createBoard(ids(n));
+    const steps = (from) => {
+      const far = { [from]: 0 };
+      const queue = [from];
+      for (const key of queue) {
+        const [q, r] = key.split(',').map(Number);
+        for (const next of dirs.map(([x, y]) => `${q + x},${r + y}`)) {
+          if (!b.cells[next] || next in far) continue;
+          far[next] = far[key] + 1;
+          queue.push(next);
+        }
+      }
+      return far;
+    };
+    const castles = ids(n).map((id) => castleOf(b, id));
+    const near = castles.map((k) => castles.map((c) => steps(k)[c]).sort((x, y) => x - y).slice(1, 3).join());
+    assert.equal(new Set(near).size, 1, `${n}: ${near}`);
+    const records = Object.keys(b.cells).filter((k) => b.cells[k].point === 'record');
+    const far = castles.map((k) => Math.min(...records.map((r) => steps(k)[r])));
+    assert.ok(Math.max(...far) - Math.min(...far) <= 1, `${n}: ${far}`);
+    assert.equal(Object.keys(steps(castles[0])).length, Object.keys(b.cells).length, 'поле цельное');
+  }
+});
+
+test('особые клетки: пластинка даёт очки каждый ход, мастерская чинит башню, усилитель убирает варианты', () => {
+  const b = divided(4);
+  const at = (point) => Object.keys(b.cells).find((k) => b.cells[k].point === point);
+  for (const cell of Object.values(b.cells)) if (cell.point) cell.owner = 'b';
+  Object.assign(b.goals.a, { kind: 'land', need: 1, done: 0 });
+  b.cells[castleOf(b, 'a')].towers = 1;
+  assert.deepEqual([ampsOf(b, 'a'), ampsOf(b, 'b')], [0, 2]);
+  const before = b.bonus.b;
+  b.aims = { a: at('shop') };
+  war(b, { a: 2, b: 1 });
+  assert.equal(b.cells[castleOf(b, 'a')].towers, 2);
+  assert.equal(b.bonus.b, before + 2);
+  assert.deepEqual(b.gains.map((g) => g.kind), ['goal', 'shop', 'record']);
+  assert.equal(b.bonus.a, 8, 'задание выполнено');
 });

@@ -204,7 +204,7 @@ export class Room {
 
   /** В дуэли отвечают только те, у кого остались сердечки. */
   active(p) {
-    if (this.campaign) return this.campaign.plays(p.id);
+    if (this.campaign) return this.campaign.answers(p.id);
     return !this.duel || p.hearts > 0;
   }
 
@@ -421,7 +421,7 @@ export class Room {
     this.duel = duel;
     const teams = this.inTeams() ? Object.fromEntries(this.online().map((p) => [p.id, p.team])) : null;
     this.campaign = field ? new Campaign(this, { seats: this.online().map((p) => p.id), music: this.contenders, shuffle, teams }, this.fieldTimes) : null;
-    this.total = field ? this.campaign.data.lineup.length : duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
+    this.total = field ? Infinity : duel ? (this.solo ? Infinity : DUEL_ROUNDS) : this.settings.rounds;
     this.gameId++;
     this.n = 0;
     this.history = [];
@@ -467,9 +467,9 @@ export class Room {
     return null;
   }
 
-  async prepare() {
+  /** owner: в «Захвате» за ход звучит по треку каждого. */
+  async prepare(owner = this.campaign?.nextOwner) {
     let recycled = false;
-    const owner = this.campaign?.data.lineup[this.n]; // в «Захвате» за ход звучит по треку каждого
     for (let attempt = 0; attempt < 15; attempt++) {
       const pick = this.draw(attempt < 10 ? owner : null);
       if (!pick) {
@@ -487,6 +487,24 @@ export class Room {
       }
     }
     return null;
+  }
+
+  /**
+   * Дополнительный трек «Захвата» не должен помогать никому из бьющихся: сначала похожий, которого нет ни у кого в лайках,
+   * потом трек того, кто не бьётся, и только если таких нет, треки самих бьющихся по очереди.
+   */
+  async prepareExtra(ids, n) {
+    const turn = (list) => list[n % list.length];
+    const fighting = this.contenders.filter((id) => ids.includes(id));
+    const seeds = shuffle([...this.pool.values()].filter((track) => track.owners.includes(turn(fighting.length ? fighting : this.contenders))));
+    for (const track of seeds.slice(0, 5)) {
+      const round = await this.similarRound({ track, owner: turn(fighting.length ? fighting : this.contenders) }).catch(() => null);
+      if (!round) continue;
+      this.used.add(round.answer.key);
+      return round;
+    }
+    const others = this.contenders.filter((id) => !ids.includes(id));
+    return this.prepare(turn(others.length ? others : this.contenders));
   }
 
   /** Откуда трек: names лайкнули его, savers слушают без лайка, fans назвали артиста любимым. */
@@ -673,7 +691,9 @@ export class Room {
   /** owned: трек режима «Чей лайк». Его владельцам ответ известен заранее, они получают очки за чужие ошибки. */
   makeRound(answer, options, correct, media, origin, owned = null) {
     const { title, artist, artists = null, id = null } = answer;
+    const wrong = shuffle(options.map((_, i) => i).filter((i) => !correct.includes(i)));
     return {
+      wrong,
       answer: { key: answer.key ?? trackKey(answer), title, artist, artists, cover: media.cover, id: origin.kind === 'similar' ? null : id, isrc: answer.isrc ?? media.isrc ?? null },
       audio: media.audio,
       options,
@@ -706,8 +726,12 @@ export class Room {
     this.phase = 'loading';
     this.round = null;
     this.broadcast();
-    const round = await this.next;
+    const round = await (this.campaign ? this.campaign.nextTrack() : this.next);
     if (gameId !== this.gameId) return;
+    if (!round && this.campaign?.isExtra) {
+      this.campaign.giveUp();
+      return;
+    }
     if (!round) {
       if (this.n > 0) this.finish({ key: 'shortGame' });
       else this.toLobby({ key: 'noClips' });
@@ -735,7 +759,8 @@ export class Room {
     this.phase = 'play';
     this.startedAt = Date.now();
     this.after(this.settings.seconds * 1000, () => this.reveal());
-    if (this.n < this.total) this.next = this.prepare();
+    if (this.campaign) this.campaign.queue();
+    else if (this.n < this.total) this.next = this.prepare();
     this.broadcast();
   }
 
@@ -784,6 +809,7 @@ export class Room {
       else this.settle(p, answers.get(p.id), bluffers.has(p.id), bluff);
     }
     if (this.duel) this.takeHearts(answers);
+    this.campaign?.scored(new Set([...answers].filter(([, a]) => a.right).map(([id]) => id)));
     const after = this.places();
     for (const p of this.players.values()) p.stats.move = this.n > 1 ? before.get(p.id) - after.get(p.id) : 0;
     this.history.push({ ...answer, right: [...answers.values()].filter((a) => a.right).length });
@@ -843,13 +869,10 @@ export class Room {
   settle(p, a, bluffer, bluff) {
     const s = p.stats;
     if (!bluffer) s.streak = a?.right ? s.streak + 1 : 0;
-    p.base = bluffer ? bluff : (a?.points ?? 0);
+    p.base = bluffer ? bluff : this.campaign ? Number(Boolean(a?.right)) : (a?.points ?? 0); // в «Захвате» скорость не важна
     p.multiplier = bluffer || this.campaign ? 1 : multiplier(s.streak);
     p.gained = Math.round(p.base * p.multiplier);
-    if (this.campaign) {
-      this.campaign.addPoints(p.id, p.gained); // счёт партии даёт земля
-      s.points = (s.points ?? 0) + p.gained;
-    } else p.score += p.gained;
+    if (!this.campaign) p.score += p.gained; // там счёт партии даёт земля
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(bluffer ? 'own' : a?.right ? 'right' : a ? 'wrong' : 'none');
     if (bluffer) return;
@@ -942,6 +965,7 @@ export class Room {
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
         options: this.phase === 'loading' ? null : open ? options : options.map(({ rank, ...o }) => o),
         mine,
+        muted: this.phase !== 'loading' && this.campaign ? r.wrong.slice(0, this.campaign.muted(p.id)) : [], // что убрал усилитель
         misses: this.phase === 'play' ? (r.misses.get(p.id) ?? []).map((i) => ({ index: i, ...this.catalog[i], common: commonArtists(this.catalog[i], r.answer) })) : [],
         triesLeft: TRIES - (r.misses.get(p.id)?.length ?? 0),
         leftMs: this.phase === 'play' ? Math.max(0, this.settings.seconds * 1000 - (Date.now() - this.startedAt)) : 0,

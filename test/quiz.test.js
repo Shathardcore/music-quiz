@@ -787,7 +787,7 @@ test('звук разворачивается и записывается в WAV
 });
 
 test('«Захват»: партия целиком, за ход звучит по треку каждого', async (t) => {
-  const { client } = await setup(t, fakeMusic, { fieldTimes: { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0 } });
+  const { client } = await setup(t, fakeMusic, { fieldTimes: { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0, gains: 5 } });
   const act = (choice) => (m, c) => {
     if (m.phase === 'play' && m.round.mine === null) c.send({ type: 'answer', n: m.n, choice });
     if (['aim', 'share'].includes(m.phase) && m.field.picking.length && !m.field.raids.some((r) => r.by === m.me)) c.send({ type: 'tap', key: m.field.picking[0] });
@@ -803,8 +803,17 @@ test('«Захват»: партия целиком, за ход звучит п
   a.send({ type: 'start' });
   const end = await a.until((m) => m.phase === 'final');
 
-  const reveals = [...new Map(a.all.filter((m) => m.phase === 'reveal').map((m) => [m.n, m])).values()];
+  const heard = [...new Map(a.all.filter((m) => m.phase === 'reveal').map((m) => [m.n, m])).values()];
+  const reveals = heard.filter((m) => !m.field.extra);
   assert.equal(reveals.length % 3, 0);
+  for (const m of a.all.filter((x) => x.phase === 'play' && x.field.extra)) {
+    const tied = m.field.duels.filter((f) => f.won === null);
+    assert.ok(tied.length, 'дополнительный трек звучит, только пока есть ничья');
+    for (const f of tied) assert.equal(f.score[0], f.score[1]);
+    for (const p of m.players.filter((x) => x.answered)) assert.ok(tied.some((f) => [f.by, f.owner].includes(p.id)));
+  }
+  assert.ok(heard.length > reveals.length);
+  for (const m of a.all.filter((x) => x.phase === 'fight')) for (const f of m.field.fights) assert.equal(f.won, f.score[0] > f.score[1]);
   for (let i = 0; i < reveals.length; i += 3) {
     assert.deepEqual(reveals.slice(i, i + 3).map((m) => m.round.origin.names[0]).sort(), ['anna', 'boris', 'clara']);
   }
@@ -825,7 +834,7 @@ test('«Захват» продолжается после перезагруз�
     if (part === 'pool') pool = structuredClone(value);
     else snaps[value.phase] = structuredClone(value);
   };
-  const times = { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0 };
+  const times = { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0, gains: 5 };
   const { client } = await setup(t, fakeMusic, { save, fieldTimes: times });
   const a = await client('anna', '', answerWith(0));
   const b = await client('boris', '', answerWith(1));
@@ -856,7 +865,7 @@ test('«Захват» продолжается после перезагруз�
 });
 
 test('«Захват» командами: раздача поровну, смена команды, общее место', async (t) => {
-  const { client } = await setup(t, fakeMusic, { fieldTimes: { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0 } });
+  const { client } = await setup(t, fakeMusic, { fieldTimes: { intro: 20, aim: 60, turn: 20, cell: 5, away: 5, pause: 2, fight: 5, eachFight: 0, gains: 5 } });
   const all = [await client('anna', '', answerWith(0))];
   for (const [i, name] of ['boris', 'clara', 'denis'].entries()) all.push(await client(name, all[0].last.code, answerWith(i)));
   const [a, b] = all;
