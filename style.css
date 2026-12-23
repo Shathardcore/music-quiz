@@ -302,12 +302,12 @@ dialog .btn { flex: 1 1 130px; }
 .launch .btn { width: 100%; }
 /* Соло: рядом с кнопкой окошко прибора с лампой, горит, когда партия идёт в рекорды */
 .launch:has(.gauge) { width: min(100%, 560px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-.gauge { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px 14px; border-radius: 12px; background: linear-gradient(#ffffff0d, transparent 45%), var(--night); box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff26; text-align: left; line-height: 1.2; }
+.gauge { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; padding: 6px 14px; border-radius: 12px; background: linear-gradient(#ffffff0d, transparent 45%), var(--night); box-shadow: inset 0 2px 6px #000, 0 1px 0 #ffffff26; text-align: left; line-height: 1.2; }
 .gauge i { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--ochre); background: radial-gradient(circle at 35% 30%, #6d7b58, #2a3520 70%); box-shadow: 0 1px 2px #000; }
 .gauge :is(b, small) { display: block; }
 .gauge b { font-size: 1rem; opacity: .75; }
 .gauge small { font-size: .85rem; opacity: .85; }
-.gauge.lit i { background: radial-gradient(circle at 35% 30%, #e6ffb0, var(--leaf) 65%); box-shadow: 0 0 12px 1px var(--leaf); }
+.gauge.lit i { border-color: #f0d564; background: radial-gradient(circle, #fff 12%, #dcff8a 38%, #8ff01f 80%); box-shadow: 0 0 5px 1px #d6ff7a, 0 0 16px 5px #8ff01fb3, 0 0 34px 10px #8ff01f59; }
 .gauge.lit b { opacity: 1; }
 @media (max-width: 760px) {
   .launch:has(.gauge) { width: 100%; grid-template-columns: minmax(0, .72fr) minmax(0, 1fr); gap: 10px; }
