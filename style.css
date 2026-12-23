@@ -266,7 +266,7 @@ dialog .btn { flex: 1 1 130px; }
 @media (max-width: 420px) {
   .top10 .seg button { padding-inline: 2px; font-size: .8rem; }
 }
-@media (max-width: 360px) { .topkeys .seg:first-child { grid-template-columns: repeat(3, auto); } }
+@media (max-width: 420px) { .topkeys .seg:first-child { grid-template-columns: repeat(3, auto); } }
 @media (max-height: 500px) {
   .top10 { width: min(780px, calc(100% - 24px)); }
   .top10[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; }
