@@ -187,7 +187,7 @@ let audioFailed = false;
 const RATES = { fast: 1.6, slow: 0.65 }; // высота звука меняется вместе со скоростью, как у пластинки
 let turning = false; // отрывок ещё разворачивается
 let turned = null; // адрес развёрнутого отрывка
-let nextClip = null; // второй трек «Что популярнее», загружается заранее
+let nextClips = []; // остальные треки «Что популярнее», загружаются заранее
 
 /** Браузеры разрешают звук только после нажатия, поэтому «разогреваем» плеер на кнопке входа. */
 function unlockAudio() {
@@ -204,7 +204,8 @@ function setRate(rate) {
   audio.loop = rate > 1; // ускоренный отрывок короче раунда
 }
 
-function loadAudio(n, { audio: url, kind, second, picture }) {
+function loadAudio(n, { audio: answer, kind, clips, picture }) {
+  const url = clips?.[0] ?? answer;
   if (loadedFor === n) return;
   loadedFor = n;
   audioFailed = false;
@@ -228,7 +229,7 @@ function loadAudio(n, { audio: url, kind, second, picture }) {
     audio.src = url;
     return;
   }
-  nextClip = second ? new Audio(second) : null;
+  nextClips = (clips ?? []).slice(1).map((clip) => new Audio(clip));
   audio.oncanplaythrough = ready;
   audio.onerror = () => {
     if (loadedFor !== n) return;
@@ -303,23 +304,44 @@ function playSnippets(leftMs) {
 }
 
 /** «Что популярнее»: половину раунда звучит первый вариант, половину второй. Звучащий отмечен. */
-function playPair(leftMs, { audio: first, second }) {
+/** Пластинка, поделённая на части по числу треков. Нажатие на часть включает её трек. Первая часть слева от верха, дальше по часовой. */
+function sectors(clips) {
+  const step = 360 / clips.length;
+  const at = (angle, r) => [50 + r * Math.sin(angle * Math.PI / 180), 50 - r * Math.cos(angle * Math.PI / 180)].map((v) => v.toFixed(2));
+  const starts = clips.map((_, i) => (i - 1) * step);
+  const art = el('div.cutart', { 'aria-hidden': 'true' });
+  art.innerHTML = `<svg viewBox="0 0 100 100">${starts.map((a) => `<path d="M${at(a, 45)}A45 45 0 0 1 ${at(a + step, 45)}L${at(a + step, 21.5)}A21.5 21.5 0 0 0 ${at(a, 21.5)}z"/>`).join('')}</svg>`;
+  return el('div.cuts', {
+    onclick: (e) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      const angle = Math.atan2(e.clientX - box.x - box.width / 2, box.y + box.height / 2 - e.clientY) * 180 / Math.PI;
+      const i = e.target.closest('button')?.dataset.cut ?? (Math.floor(((angle + 360) % 360) / step) + 1) % clips.length;
+      buzz(8);
+      stopSnippets(); // дальше треки выбирает сам игрок
+      soundOut(clips, Number(i));
+    },
+  }, art, starts.map((a, i) => {
+    const [left, top] = at(a + step / 2, 33.5);
+    return el('button', { type: 'button', 'data-cut': i, style: `left:${left}%;top:${top}%`, 'aria-label': t('listenTo', { n: i + 1 }) }, String(i + 1));
+  }));
+}
+
+/** Включает трек i и отмечает его на пластинке и среди вариантов. */
+function soundOut(clips, i) {
+  for (const all of ['.answer', '.cuts path', '.cuts button']) app.querySelectorAll(all).forEach((b, k) => b.classList.toggle('sounding', k === i));
+  if (audio.src === clips[i]) playAudio();
+  else switchAudio(clips[i]);
+}
+
+/** «Что популярнее»: треки звучат по очереди, пока игрок не выберет сам. */
+function playInTurn(leftMs, clips) {
   stopSnippets();
   const total = state.settings.seconds * 1000;
-  const half = total / 2 - (total - leftMs);
-  const mark = (now) => app.querySelectorAll('.answer').forEach((b, i) => b.classList.toggle('sounding', i === now));
-  const turn = () => {
-    mark(1);
-    switchAudio(nextClip?.src || second);
-  };
-  if (half <= 0) {
-    turn();
-    return;
-  }
-  mark(0);
-  if (audio.src === first) playAudio();
-  else switchAudio(first);
-  snippets.push(setTimeout(turn, half));
+  const share = total / clips.length;
+  const passed = total - leftMs;
+  const now = Math.min(clips.length - 1, Math.max(0, Math.floor(passed / share)));
+  soundOut(clips, now);
+  for (let i = now + 1; i < clips.length; i++) snippets.push(setTimeout(soundOut, i * share - passed, clips, i));
 }
 
 // Пластинка крутится, только пока звучит музыка.
@@ -981,7 +1003,7 @@ function powerSwitch(name, label = name) {
 /** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
 function aboutMode(id) {
   const picked = id === 'artists' && state.settings.artists.map((a) => a.name).join(', ');
-  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${id === 'backwards' ? state.settings.twist : id}About`);
+  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${{ backwards: state.settings.twist, popular: `popular${state.settings.among}` }[id] ?? id}About`);
 }
 
 function lobby(fresh) {
@@ -1009,7 +1031,8 @@ function lobby(fresh) {
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
             el('div.extra',
               el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
-              el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)))),
+              el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)),
+              el('div.pick', { 'data-among': '' }, t('tracksAmong'), segment('among', [2, 3, 4])))),
         el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }),
             state.solo && topButton()),
         el('div.launch',
@@ -1034,7 +1057,8 @@ function lobby(fresh) {
     b.classList.toggle('off', off);
     b.disabled = !state.isHost || off;
   }
-  for (const id of ['artists', 'backwards']) $(`[data-value=${id}] span`).textContent = aboutMode(id);
+  for (const id of ['artists', 'backwards', 'popular']) $(`[data-value=${id}] span`).textContent = aboutMode(id);
+  $('[data-among]').hidden = state.settings.mode !== 'popular';
   $('[data-twist]').hidden = state.settings.mode !== 'backwards';
   $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
@@ -1497,7 +1521,15 @@ function round(fresh) {
       buzz(r.mine !== null && r.correct.includes(r.mine) ? [14, 40, 22] : 30);
     }
     if (!playing && r.kind === 'typed') scrollTo(0, 0); // при вводе экран телефона был прокручен к строке
-    if (playing && r.kind === 'popular') playPair(r.leftMs, r);
+    if (playing && r.kind === 'popular') {
+      app.querySelector('.stage .disc').append(sectors(r.clips));
+      playInTurn(r.leftMs, r.clips);
+    }
+    if (!playing && r.kind === 'popular' && r.clips) { // на пластинке самый популярный, он и играет
+      const best = r.clips[r.correct[0]];
+      if (audio.src === best) playAudio();
+      else switchAudio(best);
+    }
     if (!playing && r.kind === 'notes') {
       audio.currentTime = 0;
       playAudio();

@@ -399,7 +399,16 @@ dialog .btn { flex: 1 1 130px; }
 .sleeve > .big { position: absolute; right: 8px; bottom: 8px; min-width: 2em; padding: 4px 8px; border-radius: 8px; background: var(--night); text-align: center; font: 700 1.5rem/1.1 var(--serif); }
 .sleeve.hurry > .big { background: var(--wine); }
 .answer .rank { display: block; font-weight: 700; }
-.sounding { outline: 4px solid var(--leaf); outline-offset: -4px; }
+.answer.sounding { outline: 4px solid var(--leaf); outline-offset: -4px; }
+/* «Что популярнее»: пластинка поделена на части, каждая включает свой трек */
+.cuts { position: absolute; inset: 0; z-index: 1; border-radius: 12px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.cutart, .cutart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cuts path { fill: #a5cb5a00; stroke: var(--cream); stroke-width: .9; transition: fill .15s; }
+.cuts path.sounding { fill: #a5cb5ab8; }
+.cuts:hover path:not(.sounding) { fill: #a5cb5a1c; }
+.cuts button { position: absolute; width: 2.2em; height: 2.2em; margin: -1.1em; border-radius: 50%; font: 700 1.6rem/1 var(--serif); color: var(--cream); text-shadow: 0 1px 3px #000; }
+.cuts button.sounding { color: var(--ink); text-shadow: none; }
+.disc:has(.cuts) .arm { pointer-events: none; }
 .ring { position: absolute; inset: 0; transform: rotate(-90deg); width: 100%; height: 100%; }
 .ring circle { fill: none; stroke-width: 1.5; }
 .ring .track { stroke: #161f1299; }
@@ -704,6 +713,8 @@ dialog .btn { flex: 1 1 130px; }
 /* Телефон вертикально: вопрос, трек и лайк стоят справа от пластинки, чтобы все ответы были видны без прокрутки */
 @media (max-width: 760px) and (orientation: portrait) {
   .stage { grid-template-columns: 116px minmax(0, 1fr); grid-auto-rows: auto; align-items: center; gap: 0 18px; }
+  .stage:has(.cuts) { grid-template-columns: 158px minmax(0, 1fr); }
+  .stage:has(.cuts) .key { display: block; width: 18px; }
   .deck, .main { display: contents; }
   .stage .disc { grid-area: 1 / 1 / span 3; }
   .verdict, .stage .track, .stage .like { grid-column: 2; justify-self: start; text-align: left; min-height: 0; }
@@ -730,6 +741,8 @@ dialog .btn { flex: 1 1 130px; }
   .answer { min-height: 54px; padding-block: 6px; }
   .answers, .typing, .main > .btn, .stage .boardbox { margin-top: 10px; }
   .stage { grid-template-columns: 92px minmax(0, 1fr); }
+  .stage:has(.cuts) { grid-template-columns: 130px minmax(0, 1fr); }
+  .answer:has(.rank) { min-height: 0; padding-block: 4px; }
   .verdict p + p { -webkit-line-clamp: 2; }
   .stage .track span { -webkit-line-clamp: 1; }
   .stage .like { min-height: 38px; margin-top: 4px; padding-block: 4px; }
@@ -773,6 +786,8 @@ dialog .btn { flex: 1 1 130px; }
 
   .stage { grid-template-columns: 170px minmax(0, 1fr); gap: 8px 24px; align-content: start; }
   .stage .disc { width: 120px; }
+  .stage .disc:has(.cuts) { width: 160px; }
+  .stage:has(.cuts) .key { display: block; width: 18px; }
   .deck { gap: 5px; }
   .stage .track b { font-size: 1rem; }
   .stage .track { font-size: .88rem; line-height: 1.25; }

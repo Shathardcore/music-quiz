@@ -701,20 +701,25 @@ test('«Обложка»: все варианты от разных артист
   assert.equal(new Set(play.options.map((o) => o.artist)).size, 4);
 });
 
-test('«Что популярнее»: верный вариант популярнее, числа видны только после ответа', async (t) => {
-  const rank = (x) => 100_000 * (1 + Number(x.title.at(-1)));
+test('«Что популярнее»: верный вариант самый популярный из 2, 3 или 4, числа видны только после ответа', async (t) => {
+  // Последние два трека почти одинаково популярны, вместе лидерами они быть не могут.
+  const rank = (x) => 100_000 * Math.min(6.9, Number(x.title.at(-1)));
   const music = { ...fakeMusic, popularity: async (x) => ({ audio: `https://x/${x.title}.mp3`, cover: null, rank: rank(x) }) };
-  const { client } = await setup(t, music);
-  const a = await client('anna');
-  a.send({ type: 'likes', tracks: tracks('A', 8) });
-  a.send({ type: 'settings', mode: 'popular' });
-  a.send({ type: 'start' });
-  const [play, open] = await untilReveal(a, 1);
-  assert.equal(play.options.length, 2);
-  assert.ok(play.options.every((o) => !('rank' in o)));
-  assert.deepEqual([play.audio, play.second], play.options.map((o) => `https://x/${o.title}.mp3`));
-  const [x, y] = open.options.map((o) => o.rank);
-  assert.deepEqual(open.correct, [x > y ? 0 : 1]);
+  for (const among of [2, 3, 4]) {
+    const { client } = await setup(t, music);
+    const a = await client('anna');
+    a.send({ type: 'likes', tracks: tracks('A', 8) });
+    a.send({ type: 'settings', mode: 'popular', among });
+    a.send({ type: 'start' });
+    const [play, open] = await untilReveal(a, 1);
+    assert.equal(play.options.length, among);
+    assert.ok(play.options.every((o) => !('rank' in o)));
+    assert.deepEqual(play.clips, play.options.map((o) => `https://x/${o.title}.mp3`));
+    assert.equal(play.audio, play.clips[0]);
+    const ranks = open.options.map((o) => o.rank).sort((x, y) => y - x);
+    assert.equal(open.options[open.correct[0]].rank, ranks[0]);
+    assert.ok(ranks[0] - ranks[1] >= 60_000);
+  }
 });
 
 test('«Задом наперёд» берёт отрывок, который можно развернуть', async (t) => {

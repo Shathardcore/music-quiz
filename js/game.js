@@ -14,7 +14,7 @@ const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный отве
 const COLORS = 8;
 const TRIES = 3; // попыток за раунд в режиме «По памяти»
 const TWISTS = ['reverse', 'fast', 'slow']; // что происходит со звуком в режиме backwards
-const RANK_GAP = 60_000; // насколько популярность двух треков (0–1 000 000 в Deezer) должна отличаться, чтобы ответ был честным
+const RANK_GAP = 60_000; // насколько самый популярный трек (0–1 000 000 в Deezer) должен опережать остальные, чтобы ответ был честным
 const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
@@ -87,7 +87,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse' };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse', among: 2 };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -227,6 +227,7 @@ export class Room {
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
+        if ([2, 3, 4].includes(msg.among)) this.settings.among = msg.among;
         if (TWISTS.includes(msg.twist)) this.settings.twist = msg.twist;
         if (Array.isArray(msg.artists)) this.settings.artists = sanitizeArtists(msg.artists);
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
@@ -460,21 +461,26 @@ export class Room {
   async popularRound({ track }) {
     const first = await this.music.popularity(track);
     if (!first) return null;
+    const { among } = this.settings;
+    const found = [{ track, media: first }];
     const rivals = shuffle([...this.pool.values()].filter((t) => t.key !== track.key));
     // Сначала те, кого ещё не было, и другие артисты.
     const order = (t) => (this.used.has(t.key) ? 2 : 0) + (commonArtists(t, track).length ? 1 : 0);
-    for (const rival of rivals.sort((a, b) => order(a) - order(b)).slice(0, 8)) {
-      const second = await this.music.popularity(rival).catch(() => null);
-      if (!second || Math.abs(first.rank - second.rank) < RANK_GAP) continue;
-      const pair = shuffle([{ track, media: first }, { track: rival, media: second }]);
-      const best = pair[0].media.rank > pair[1].media.rank ? 0 : 1;
-      const options = pair.map((x) => ({ title: x.track.title, artist: x.track.artist, artists: x.track.artists ?? null, rank: x.media.rank }));
-      this.used.add(pair[1 - best].track.key);
-      const winner = pair[best].track;
-      const round = this.makeRound(winner, options, [best], pair[best].media, { kind: 'liked', ...this.credit(winner) });
-      return { ...round, audio: pair[0].media.audio, second: pair[1].media.audio };
+    for (const rival of rivals.sort((a, b) => order(a) - order(b)).slice(0, 4 + 4 * among)) {
+      if (found.length === among) break;
+      const media = await this.music.popularity(rival).catch(() => null);
+      const top = Math.max(...found.map((x) => x.media.rank));
+      if (media && Math.abs(top - media.rank) >= RANK_GAP) found.push({ track: rival, media });
     }
-    return null;
+    if (found.length < 2) return null; // подошло меньше, чем просили: играем с теми, что есть
+    const list = shuffle(found);
+    const best = list.reduce((top, x, i) => (x.media.rank > list[top].media.rank ? i : top), 0);
+    const options = list.map((x) => ({ title: x.track.title, artist: x.track.artist, artists: x.track.artists ?? null, rank: x.media.rank }));
+    for (const x of list) this.used.add(x.track.key);
+    const winner = list[best].track;
+    const round = this.makeRound(winner, options, [best], list[best].media, { kind: 'liked', ...this.credit(winner) });
+    const clips = list.map((x) => x.media.audio);
+    return { ...round, audio: clips[0], clips }; // своим адресом звук ответа выдал бы его
   }
 
   /** Отрывок трека. Задом наперёд играет только такой, который браузер может скачать и развернуть. */
@@ -806,7 +812,7 @@ export class Room {
       })),
       round: r && {
         audio: r.audio,
-        second: r.second ?? null, // «Что популярнее»: отрывок второго варианта
+        clips: r.clips ?? null, // «Что популярнее»: отрывки всех вариантов по порядку
         picture: this.settings.mode === 'cover' ? r.answer.cover : null,
         kind: this.settings.mode,
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
