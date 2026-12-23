@@ -92,7 +92,7 @@ const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Фишка игрока: его лицо в латунном ободке. */
 function token(p, size = 1) {
-  const letter = `<text y="7" text-anchor="middle" font-family="Old Standard, Georgia, serif" font-weight="700" font-size="20" fill="${INK}">${escape([...p.name][0]?.toUpperCase() ?? '?')}</text>`;
+  const letter = `<text y="7" text-anchor="middle" font-family="Bitter, Georgia, serif" font-weight="700" font-size="20" fill="${INK}">${escape([...p.name][0]?.toUpperCase() ?? '?')}</text>`;
   const inside = typeof p.avatar === 'number' ? `<svg x="-17" y="-17" width="34" height="34" viewBox="0 0 64 64">${catSvg(p.avatar).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg>`
     : letter + (p.avatar ? `<image href="${escape(p.avatar)}" x="-17" y="-17" width="34" height="34" preserveAspectRatio="xMidYMid slice"/>` : '');
   return `<g transform="scale(${size})"><ellipse cx="3" cy="6" rx="21" ry="20" fill="#0b1209" opacity=".4"/><circle r="21" fill="url(#fbrass)" stroke="${INK}" stroke-width="1.600"/><circle r="17" fill="${PAINT[p.color][0]}"/><g clip-path="url(#fround)">${inside}</g><circle r="17" fill="none" stroke="${INK}" stroke-width="1.400"/><path d="M-13-13A18.500 18.500 0 0 1 4-18.500" fill="none" stroke="#fffbe0" stroke-width="1.800" stroke-linecap="round"/></g>`;
@@ -120,14 +120,14 @@ function arrow({ by, from, to, side }) {
 /** Счёт боя на клетке: слева нападающий, справа хозяин. */
 function score({ to, won, castle: onCastle, score: [mine, theirs] }) {
   const [x, y] = at(to);
-  const half = (n, dx, best) => `<text x="${dx}" y="6.500" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="18" fill="${best ? INK : '#7c7450'}">${n}</text>`;
+  const half = (n, dx, best) => `<text x="${dx}" y="6.500" text-anchor="middle" font-family="PT Sans, sans-serif" font-weight="700" font-size="18" fill="${best ? INK : '#7c7450'}">${n}</text>`;
   return `<g transform="translate(${f(x)} ${f(y + (onCastle ? -8 : 25))})"><g class="move"><rect x="-42" y="-14" width="84" height="28" rx="8" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><path d="${won ? 'M-39-11H0V11H-39z' : 'M0-11H39V11H0z'}" fill="#a8cf62"/>${half(mine, -20, won)}${half(theirs, 20, !won)}<path d="M0-13V13" stroke="${INK}" stroke-width="1.600"/></g></g>`;
 }
 
 const SCISSORS = `<g fill="none" stroke="${INK}" stroke-width="3" stroke-linecap="round"><path d="M-10-9L7 6M-10 9L7-6" stroke-width="3.500"/><circle cx="11" cy="8.500" r="4"/><circle cx="11" cy="-8.500" r="4"/></g>`;
 
 /** Сколько клеток отрежет захват. */
-const cutBadge = (key, n) => `<g transform="translate(${at(key).map((v, i) => f(v + 24 * i)).join(' ')})"><g class="move"><rect x="-29" y="-13" width="58" height="26" rx="13" fill="#f1e9c6" stroke="${INK}" stroke-width="2.200"/><g transform="translate(-10 0) scale(.72)">${SCISSORS}</g><text x="14" y="6.500" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="18" fill="${INK}">${n}</text></g></g>`;
+const cutBadge = (key, n) => `<g transform="translate(${at(key).map((v, i) => f(v + 24 * i)).join(' ')})"><g class="move"><rect x="-29" y="-13" width="58" height="26" rx="13" fill="#f1e9c6" stroke="${INK}" stroke-width="2.200"/><g transform="translate(-10 0) scale(.72)">${SCISSORS}</g><text x="14" y="6.500" text-anchor="middle" font-family="PT Sans, sans-serif" font-weight="700" font-size="18" fill="${INK}">${n}</text></g></g>`;
 
 /** Граница группы клеток. */
 function outline(keys) {
@@ -148,7 +148,7 @@ const cutLine = (keys) => `<path d="${outline(keys)}" fill="none" stroke="${INK}
 function gain({ kind, to, n }) {
   const [x, y] = at(to);
   const art = { record: POINT.record, shop: POINT.shop, goal: `<path d="M0-26L8-9 26-7 12 5 16 23 0 14-16 23-12 5-26-7-8-9z" fill="url(#fbrass)" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>` }[kind];
-  return `<g transform="translate(${f(x)} ${f(y - 14)})"><g class="move"><rect x="-37" y="-17" width="74" height="34" rx="17" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><g transform="translate(-17 0) scale(.46)">${art}</g><text x="14" y="7" text-anchor="middle" font-family="Golos, sans-serif" font-weight="700" font-size="20" fill="${INK}">+${n ?? 1}</text></g></g>`;
+  return `<g transform="translate(${f(x)} ${f(y - 14)})"><g class="move"><rect x="-37" y="-17" width="74" height="34" rx="17" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><g transform="translate(-17 0) scale(.46)">${art}</g><text x="14" y="7" text-anchor="middle" font-family="PT Sans, sans-serif" font-weight="700" font-size="20" fill="${INK}">+${n ?? 1}</text></g></g>`;
 }
 
 export const FIGHT_START = 700; // с такой задержкой начинается первый бой
