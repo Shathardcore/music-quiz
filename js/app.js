@@ -868,19 +868,49 @@ function artistPicker(before, changed) {
 }
 
 // Сайты, которые отдают список плейлиста текстом по ссылке. Проверено: бесплатно, вход, пароль и ключ от аккаунта не нужны.
+const chosic = () => 'https://www.chosic.com/spotify-playlist-exporter/';
+const tunemymusic = () => `https://www.tunemymusic.com/${getLang() === 'en' ? '' : 'ru/'}transfer`; // украинского там нет
 const LIST_SITES = [
   { name: 'spotify', icons: ['spotify'],
-    open: { url: () => 'https://www.chosic.com/spotify-playlist-exporter/', steps: ['stepPlaylist', 'stepLink', 'stepFile'] },
-    login: { url: () => 'https://www.chosic.com/spotify-playlist-exporter/', steps: ['stepSpotifyLogin', 'stepSpotifyLikes', 'stepFile'] } },
-  { name: 'yandexZvuk', icons: ['yandex', 'zvuk'],
-    open: { url: () => `https://ymusicexport.com/${getLang() === 'en' ? 'en' : 'ru'}`, steps: ['stepPlaylist', 'stepLink', 'stepCopy'] },
-    login: { url: () => 'https://ymusicexport.com/login', steps: ['stepYandexLogin', 'stepYandexLikes', 'stepCopy'] } },
+    open: { url: chosic, steps: ['stepSpotifyShare', 'stepSpotifyPaste', 'stepSpotifySave', 'stepFile'] },
+    login: { url: chosic, steps: ['stepSpotifyLogin', 'stepSpotifyLikes', 'stepSpotifySave', 'stepFile'] } },
+  { name: 'yandexZvuk', icons: ['yandex', 'zvuk'], text: true,
+    open: { url: () => `https://ymusicexport.com/${getLang() === 'en' ? 'en' : 'ru'}`, steps: ['stepYandexShare', 'stepYandexPaste', 'stepYandexCopy', 'stepCopy'] },
+    login: { url: () => 'https://ymusicexport.com/login', steps: ['stepYandexLogin', 'stepYandexConnect', 'stepYandexLikes', 'stepCopy'], note: 'noteZvuk' } },
   { name: 'appleMusic', icons: ['appleMusic'],
-    open: { url: () => 'https://www.tunemymusic.com/transfer/apple-music-to-file', steps: ['stepPlaylist', 'stepApple', 'stepFile'] },
-    login: { url: () => 'https://www.tunemymusic.com/transfer/apple-music-to-file', steps: ['stepAppleLogin', 'stepAppleLikes', 'stepFile'] } },
+    open: { url: tunemymusic, steps: ['stepAppleShare', 'stepApplePaste', 'stepAppleSave', 'stepFile'] },
+    login: { url: tunemymusic, steps: ['stepAppleLogin', 'stepAppleLikes', 'stepAppleSave', 'stepFile'], note: 'noteApple' } },
 ];
 
-const guestDraft = () => ({ artists: visitor?.artists ?? [], list: visitor?.list ?? null, tab: 'artists', text: '', site: 'spotify', way: 'open' });
+const guestDraft = () => ({ artists: visitor?.artists ?? [], list: visitor?.list ?? null, tab: 'songs', text: '' });
+
+/** Как получить список песен из сервиса. paste(текст) зовётся с пустой строкой, если браузер не дал прочитать буфер. */
+function siteDialog(site, { file, paste }) {
+  const host = (way) => new URL(site[way].url()).hostname.replace('www.', '');
+  // Оба способа лежат в одной ячейке, поэтому окно не меняет высоту при переключении.
+  const pages = ['open', 'login'].map((way) => el('div.page', { 'data-page-way': way },
+    el('ol', site[way].steps.map((step) => el('li', t(step, { site: host(way) })))), site[way].note && el('p.toprule', t(site[way].note))));
+  const link = el('a.btn', { target: '_blank', rel: 'noopener' });
+  const ways = el('div.seg', { role: 'group' }, ['open', 'login'].map((way) => el('button', { type: 'button', 'data-way': way, onclick: () => choose(way) }, t(`${way}Way`))));
+  function choose(way) {
+    for (const b of ways.children) b.setAttribute('aria-pressed', String(b.dataset.way === way));
+    for (const page of pages) page.classList.toggle('gone', page.dataset.pageWay !== way);
+    link.href = site[way].url();
+    link.textContent = t('openSite', { site: host(way) });
+  }
+  const back = el('button.btn.light', { type: 'button', onclick: async () => {
+    const text = site.text && await navigator.clipboard?.readText().catch(() => '');
+    box.close();
+    if (site.text) paste(text);
+    else file.click();
+  } }, t(site.text ? 'pasteList' : 'pickFile'));
+  const box = el('dialog.panel.profile.steps', { 'aria-labelledby': 'stepstitle', onclose: () => box.remove() },
+    el('div.tophead', el('h2', { id: 'stepstitle' }, t(site.name)), el('button.btn.small.quiet', { type: 'button', onclick: () => box.close() }, t('close'))),
+    ways, el('div.pages', pages), el('div.row', link, back));
+  choose('open');
+  document.body.append(box);
+  box.showModal();
+}
 
 /** Гость называет до пяти артистов, вставляет список своих песен или делает и то и другое. */
 function guestScreen(draft = guestDraft()) {
@@ -933,27 +963,21 @@ function guestScreen(draft = guestDraft()) {
     ready();
   }
 
-  const sites = el('div.seg.brands', { role: 'group', 'aria-label': t('takeFrom') }, LIST_SITES.map(({ name, icons }) => {
-    const button = el('button', { type: 'button', 'data-site': name, title: t(name), 'aria-label': t(name), onclick: () => choose({ site: name }) });
-    button.innerHTML = icons.map((icon) => BRANDS[icon]).join('');
+  const sites = el('div.seg.brands', { role: 'group', 'aria-label': t('takeFrom') }, LIST_SITES.map((site) => {
+    const button = el('button', { type: 'button', 'data-site': site.name, title: t(site.name), 'aria-label': t(site.name), onclick: () => siteDialog(site, { file, paste: (text) => {
+      if (text) {
+        area.value = text;
+        read();
+      } else area.focus();
+    } }) });
+    button.innerHTML = site.icons.map((icon) => BRANDS[icon]).join('');
     return button;
   }));
-  const ways = el('div.seg', { role: 'group' }, ['open', 'login'].map((way) => el('button', { type: 'button', 'data-way': way, onclick: () => choose({ way }) }, t(`${way}Way`))));
-  const steps = el('ol');
-  const link = el('a.btn.light.small', { target: '_blank', rel: 'noopener' });
-  function choose(picked) {
-    Object.assign(draft, picked);
-    for (const b of [...sites.children, ...ways.children]) b.setAttribute('aria-pressed', String((b.dataset.site ?? b.dataset.way) === (b.dataset.site ? draft.site : draft.way)));
-    const { url, steps: list } = LIST_SITES.find((s) => s.name === draft.site)[draft.way];
-    steps.replaceChildren(...list.map((step) => el('li', t(step))));
-    link.href = url();
-    link.textContent = t('openSite', { site: new URL(link.href).hostname.replace('www.', '') });
-  }
 
   const pages = {
-    artists: el('div.page', el('label.field', label, input), found, chips),
     songs: el('div.page', el('div.listhead', el('b', t('mySongs')), swap), area, count,
-      el('div.takefrom', el('div.listhead', el('b', t('takeFrom')), sites), ways, steps, link), file),
+      el('div.takefrom', el('b', t('takeFrom')), sites), file),
+    artists: el('div.page', el('label.field', label, input), found, chips),
   };
   const tabs = el('div.seg.kinds', { role: 'group' }, Object.keys(pages).map((id) => el('button', { type: 'button', 'data-kind': id, onclick: () => open(id) }, t(`${id}Tab`))));
   function open(id) {
@@ -994,7 +1018,6 @@ function guestScreen(draft = guestDraft()) {
   draw();
   follow(draft.list);
   show();
-  choose({});
   open(draft.tab);
   intro(el('div.form.guest', tabs, el('div.pages', Object.values(pages)),
     el('div.row', done, el('button.btn.quiet', { type: 'button', onclick: () => home() }, t('back')))));
