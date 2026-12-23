@@ -97,7 +97,7 @@ const TEXT = {
   liked: ['Лайкнутые', 'Вподобані', 'Liked'],
   likedAbout: ['Музыка всех игроков', 'Музика всіх гравців', 'Music from every player'],
   likedSolo: ['Твоя музыка', 'Твоя музика', 'Your own music'],
-  hard: ['Сложнее', 'Складніше', 'Harder'],
+  hard: ['Хард', 'Хард', 'Hard'],
   hardAbout: ['Варианты одного артиста', 'Варіанти одного артиста', 'All options by one artist'],
   duel: ['Дуэль', 'Дуель', 'Duel'],
   duelAbout: ['Ошибка отнимает сердечко', 'Помилка забирає сердечко', 'A miss costs you a heart'],
