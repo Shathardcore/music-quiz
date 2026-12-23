@@ -6,13 +6,15 @@
 .ny-light { animation: ny-twinkle 4.8s ease-in-out calc(var(--turn) * -1.2s) infinite; }
 @keyframes ny-twinkle { 0%, 45%, 100% { opacity: 1; } 70% { opacity: .15; } }
 
-/* Снег на бумаге и панелях сервисов: лежит на самой кромке и повторяет её скругление */
+/* Сугробы на бумаге и панелях сервисов, у соседних панелей разные. В картинке 436 на 44 точки: 18 над кромкой, 26 под ней, по 8 за боками.
+   Углы не растягиваются (по 90 точек), середина тянется под ширину панели. --snow это масштаб. */
 .panel, .service { position: relative; }
-:is(.panel, .service)::before { content: ''; position: absolute; inset: 0 0 auto; height: 20px; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' width='260' height='26' viewBox='0 0 260 26'%3E%3Cpath d='M0 0H260V10C250 10 247 15 238 15S226 11 216 12S204 21 194 21S183 12 172 12S158 17 148 16S136 11 126 12S114 24 103 24S92 13 82 12S66 18 56 17S44 11 34 11S20 16 13 14S6 10 0 10Z' fill='%23b9c9c4'/%3E%3Cpath d='M0 0H260V8C250 8 247 12.500 238 12.500S226 9 216 9.500S204 18 194 18S183 9.500 172 9.500S158 14 148 13.500S136 9 126 9.500S114 21 103 21S92 10.500 82 9.500S66 15 56 14.500S44 9 34 9S20 13.500 13 11.500S6 8 0 8Z' fill='%23fbfaf0'/%3E%3C/svg%3E") 0 0 / 260px 20px round; pointer-events: none; }
-
-/* Там кнопки ближе к краю, поэтому снега меньше */
-.service::before { height: 13px; background-size: 200px 13px; }
-@media (max-width: 760px), (max-height: 500px) { .panel::before { height: 12px; background-size: 190px 12px; } .service::before { height: 10px; background-size: 170px 10px; } }
+:is(.panel, .service)::before { content: ''; position: absolute; left: calc(var(--snow) * -8px); right: calc(var(--snow) * -8px); top: calc(var(--snow) * -18px); height: calc(var(--snow) * 44px); border: 0 solid transparent; border-image: url(img/newyear-snow-1.webp) 0 270 fill / 0 calc(var(--snow) * 90px) stretch; pointer-events: none; }
+:is(.panel, .service):nth-child(3n + 2)::before { border-image-source: url(img/newyear-snow-2.webp); }
+:is(.panel, .service):nth-child(3n)::before { border-image-source: url(img/newyear-snow-3.webp); }
+.panel { --snow: 1; }
+.service { --snow: .8; }
+@media (max-width: 760px), (max-height: 500px) { .panel { --snow: .7; } .service { --snow: .62; } }
 
 /* Колпак надет набекрень на левый верхний угол буквы, верх буквы спрятан под опушкой. Большой нарисован в координатах
    надписи из js/logo.js (viewBox 3 -70 399 79), маленький в координатах пластинки (64 точки), --unit это одна такая точка на экране. */
