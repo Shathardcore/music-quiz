@@ -2,9 +2,12 @@
 
 export const TOWERS = 3;
 const SHARES = 2; // за столько мини-раундов раздаётся вся свободная земля
-const WARS = { 2: 6, 3: 5, 4: 5, 5: 4, 6: 4, 7: 3, 8: 3 }; // чем больше игроков, тем длиннее мини-раунд
+const WARS = { 2: 10, 3: 7, 4: 6, 5: 4, 6: 4, 7: 3, 8: 3 }; // чем больше игроков, тем длиннее мини-раунд
 const VALUE = { land: 2, taken: 4, castle: 10, defence: 1 };
 const MAX_RAIDS = 2; // столько нападений за ход выдерживает один игрок, а хозяин с помощниками на столько же больше за каждого
+
+// Поле на двоих уже: без трёх клеток справа сверху и слева снизу. Замки в двух других углах.
+const DUEL_CUT = ['1,-2', '2,-2', '2,-1', '-2,1', '-2,2', '-1,2'];
 
 const DIRS = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
 const parse = (key) => key.split(',').map(Number);
@@ -36,6 +39,7 @@ export function createBoard(ids, teams = null) {
   for (let r = -radius; r <= radius; r++) {
     for (let q = -radius; q <= radius; q++) if (Math.abs(q + r) <= radius) cells[`${q},${r}`] = { owner: null };
   }
+  if (ids.length === 2) for (const key of DUEL_CUT) delete cells[key];
   const edge = rim(radius);
   ids.forEach((id, i) => {
     cells[edge[Math.round((i * edge.length) / ids.length)]] = { owner: id, castle: true, towers: TOWERS };
@@ -77,12 +81,14 @@ const freeCells = (b) => keysOf(b, (c) => c.owner === null);
 /** Первый по сумме берёт на клетку больше остальных, последний на клетку меньше. */
 export function shareOut(b, order) {
   let left = freeCells(b).length;
-  const base = Math.ceil(left / (order.length * (SHARES - b.turn + 1)));
+  // Вдвоём клеток мало: во втором разделе разница только в лишней клетке, иначе первый забрал бы почти всё.
+  const even = order.length === 2 && b.turn === SHARES;
+  const base = Math[even ? 'floor' : 'ceil'](left / (order.length * (SHARES - b.turn + 1)));
   b.quota = {};
   const sizes = b.ids.map((id) => teamSize(b, id));
   const pair = b.teams && new Set(Object.values(b.teams)).size === 2;
   order.forEach((id, i) => {
-    const wanted = base + (i === 0 ? 1 : i === order.length - 1 ? -1 : 0);
+    const wanted = base + (even ? 0 : i === 0 ? 1 : i === order.length - 1 ? -1 : 0);
     // Двое против троих: у меньшей из двух команд меньше нападений, поэтому земли у каждого чуть больше.
     const extra = pair && teamSize(b, id) < Math.max(...sizes) ? 1 : 0;
     b.quota[id] = Math.min(left, wanted + extra);

@@ -117,7 +117,7 @@ function score({ to, won, castle: onCastle }, [mine, theirs]) {
   return `<g transform="translate(${f(x)} ${f(y + (onCastle ? -8 : 25))})"><g class="move"><rect x="-42" y="-14" width="84" height="28" rx="8" fill="#f1e9c6" stroke="${INK}" stroke-width="2.400"/><path d="${won ? 'M-39-11H0V11H-39z' : 'M0-11H39V11H0z'}" fill="#a8cf62"/>${half(mine, -20, won)}${half(theirs, 20, !won)}<path d="M0-13V13" stroke="${INK}" stroke-width="1.600"/></g></g>`;
 }
 
-export const FIGHT = { start: 700, step: 1100, turn: 550 }; // начало боёв, время на бой и когда в нём видно исход
+export const FIGHT_START = 700; // с такой задержкой начинается первый бой
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const build = (html) => {
   const box = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -207,8 +207,16 @@ export function createField() {
       if (was?.towers && was.towers !== now.towers) play(node, [0, -4, 4, -3, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 500 });
       else if (now.taken && !was?.taken) play(node, [{ transform: 'translateY(-26px)', opacity: 0 }, { transform: 'none' }], { delay: 250 });
     } });
-    layer('frames', chosen ? [[chosen, `<g transform="translate(${at(chosen).map(f).join(' ')})">${FRAME}</g>`]] : []);
   }
+
+  /** Рамка вокруг клетки, на которую сейчас смотрим. */
+  const spot = (key) => layer('frames', key ? [[key, `<g transform="translate(${at(key).map(f).join(' ')})">${FRAME}</g>`]] : []);
+
+  /** Взятое в этом разделе: лицо хозяина на клетке. */
+  const showClaims = (keys, players) => layer('scores', keys.map((key) => {
+    const p = players.find((x) => x.id === shown.get(key)?.owner);
+    return [key, `<g transform="translate(${at(key).map(f).join(' ')})"><g class="move">${p ? token(p, 0.8) : ''}</g></g>`];
+  }), { added: (key, node) => play(node, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }]) });
 
   const raidKey = (r) => `${r.by.id}:${r.to}`;
   function showRaids(list, players) {
@@ -230,13 +238,17 @@ export function createField() {
     const later = (ms, then) => timers.push(setTimeout(then, ms));
     const scores = new Map();
     field.fights.forEach((x, i) => {
-      const begin = FIGHT.start + i * FIGHT.step;
+      const begin = FIGHT_START + i * field.step;
       const raid = () => layers.raids.parts.get(`${x.by}:${x.to}`)?.node;
       later(begin, () => {
+        box.classList.add('busy'); // остальные стрелки приглушены
+        for (const { node } of layers.raids.parts.values()) node.classList.remove('now');
+        raid()?.classList.add('now');
+        spot(x.to);
         scores.set(x.to, score(x, [field.sums[x.by] ?? 0, field.sums[x.owner] ?? 0]));
         layer('scores', [...scores], { added: (key, node) => play(node, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 250 }), changed: (key, node) => play(node, [{ transform: 'scale(.6)' }, { transform: 'none' }], { duration: 250 }) });
       });
-      later(begin + FIGHT.turn, () => {
+      later(begin + field.step * 0.45, () => {
         const was = cells.get(x.to);
         const next = new Map(cells);
         if (x.fell) for (const [key, c] of cells) if (c.owner === x.owner) next.set(key, after.get(key));
@@ -249,13 +261,18 @@ export function createField() {
           node.classList.add('lost');
           const [gx, gy] = at(x.to);
           const guard = build(`<g transform="translate(${f(gx)} ${f(gy - (x.castle ? 40 : 8))})"><g class="move">${SHIELD}</g></g>`);
+          guard.dataset.guard = '';
           layers.raids.node.append(guard);
           layers.raids.parts.set(`guard:${x.by}`, { html: '', node: guard });
           play(guard, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }]);
         }
       });
     });
-    later(FIGHT.start + field.fights.length * FIGHT.step, () => paint(field.cells, players, options));
+    later(FIGHT_START + field.fights.length * field.step, () => {
+      box.classList.remove('busy');
+      spot(null);
+      paint(field.cells, players, options);
+    });
   }
 
   return {
@@ -271,9 +288,12 @@ export function createField() {
         showFights(field, players, options);
         return;
       }
-      layer('scores', []);
+      box.classList.remove('busy');
       paint(field.cells, players, options);
+      spot(options.chosen);
+      showClaims(field.share?.claimed ?? [], players);
       showRaids(field.raids, players);
+      for (const [key, { node }] of layers.raids.parts) node.classList.toggle('away', Boolean(options.faint) && !key.startsWith(`${options.mine}:`)); // пока игрок выбирает, чужие стрелки не отвлекают
     },
   };
 }

@@ -486,6 +486,14 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 .seat.me { outline: 3px solid var(--leaf); outline-offset: -1px; }
 .seat.done { background: linear-gradient(160deg, #c3de8c, #a8cf62); }
 .seat.off { opacity: .6; }
+.seat.turn { background: linear-gradient(160deg, #f0d779, #d9b440); }
+.take { display: inline-flex; align-items: center; gap: 5px; }
+.take svg { width: 17px; fill: #a8cf62; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+.versusline { display: flex; align-items: center; gap: 10px; max-width: 100%; }
+.versusline span:not(.swords) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versusline .swords { width: 30px; height: 30px; }
+.versusline .swords .edge { stroke: #fdf8e3; }
+.versusline .swords .hilt { stroke: #e9c85c; }
 .faces2 { position: relative; flex: none; }
 .faces2 .ava + .ava { position: absolute; right: -6px; bottom: -4px; width: 18px; height: 18px; font-size: .6rem; box-shadow: 0 0 0 1.5px var(--ink); }
 .tile.can { cursor: pointer; }
@@ -497,7 +505,9 @@ button.team:active { transform: translateY(3px); box-shadow: inset 0 2px 4px #0b
 @media (hover: hover) { .tile.can:hover .glow { stroke-width: 6; } }
 @keyframes glow { to { fill-opacity: .42; } }
 .raids > g { transition: opacity .35s; }
-.raids > .gone { opacity: 0; }
+.raids > .away { opacity: .45; }
+.busy .raids > :not(.now, [data-guard]) { opacity: .3; }
+.raids > .gone, .busy .raids > .gone { opacity: 0; }
 .raids > .lost { opacity: .3; }
 .swords { flex: none; width: 24px; height: 24px; }
 .swords svg, .art3 svg { display: block; width: 100%; height: 100%; }

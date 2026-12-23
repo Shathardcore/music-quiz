@@ -1,7 +1,7 @@
 import { CAT_COUNT, catSvg } from './cats.js';
 import { CLIENT_ID, GOOGLE_CLIENT_ID } from './config.js';
 import { buzz, initFeel, tick, volumeKnob } from './feel.js';
-import { FIGHT, castleSvg, createField } from './field.js';
+import { FIGHT_START, castleSvg, createField } from './field.js';
 import { LANGS, compact, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
@@ -978,7 +978,7 @@ function bar() {
 }
 
 function render() {
-  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}:${state.field?.turn.n}`;
+  const key = state.phase === 'lobby' ? 'lobby' : `${state.phase}:${state.n}:${Boolean(state.round)}:${state.field?.turn.n}:${state.field?.share?.picker}`;
   const fresh = key !== drawn;
   drawn = key;
   if (fresh) {
@@ -1459,18 +1459,30 @@ function chips() {
   if (!fighting()) settled = state; // пока идут бои, счёт и места прежние
   const { players, field: { lords } } = settled?.field ? settled : state;
   const { rival, raiders } = clash();
-  return players.map((p) => ({ ...p, online: state.players.find((q) => q.id === p.id)?.online, answered: state.players.find((q) => q.id === p.id)?.answered })).filter((p) => seats.includes(p.id)).sort((a, b) => a.place - b.place).map((p) => {
+  const queue = state.field.share?.queue; // на разделе карточки стоят в порядке ходов
+  const turn = (p) => (queue ? queue.findIndex((q) => q.id === p.id) : p.place);
+  return players.map((p) => ({ ...p, online: state.players.find((q) => q.id === p.id)?.online, answered: state.players.find((q) => q.id === p.id)?.answered })).filter((p) => seats.includes(p.id)).sort((a, b) => turn(a) - turn(b)).map((p) => {
     const lord = state.players.find((q) => q.id === lords[p.id]);
+    const share = queue?.[turn(p)];
     const node = el('div.seat', el('span.faces2', avatar(p), lord && avatar(lord)),
       state.phase !== 'fight' && (p.id === rival ? swords('foe') : raiders.includes(p.id) && swords('raider')),
-      el('span.who', el('span.nick', { title: p.name }, p.name), el('small', lord ? t('helps', { name: lord.name }) : p.online ? t('nSum', { n: sums[p.id] }) : t('offline'))),
-      el('b.points', { title: t('land') }, String(p.score)));
+      el('span.who', el('span.nick', { title: p.name }, p.name), el('small', lord ? t('helps', { name: lord.name }) : p.online ? t(share ? 'placeSum' : 'nSum', { n: sums[p.id], place: turn(p) + 1 }) : t('offline'))),
+      share ? shareMark(share) : el('b.points', { title: t('land') }, String(p.score)));
+    node.classList.toggle('turn', Boolean(share) && p.id === state.field.share.picker);
     node.dataset.sum = sums[p.id];
     node.classList.toggle('me', p.id === state.me);
     node.classList.toggle('done', state.phase === 'play' ? p.answered : state.phase === 'aim' ? state.field.raids.some((x) => x.by === p.id) : state.field.ready.includes(p.id));
     node.classList.toggle('off', !p.online);
     return node;
   });
+}
+
+/** Сколько клеток игроку осталось взять. */
+function shareMark({ left }) {
+  const node = el('b.points.take', { 'aria-label': t('takeLand', { n: left }) });
+  node.innerHTML = `<svg viewBox="0 0 24 26" aria-hidden="true"><path d="M12 2l9.500 5.500v11L12 24l-9.500-5.500v-11z"/></svg>`;
+  node.append(left ? String(left) : '✓');
+  return node;
 }
 
 let arena = null; // поле одно на всю партию: экраны вокруг него меняются, а оно остаётся
@@ -1495,21 +1507,16 @@ function swords(kind) {
   return node;
 }
 
-let opening; // таймер, который открывает раздел земли
 function showField() {
   if (!arena?.node.isConnected) return;
   const { field, phase } = state;
-  clearTimeout(opening);
-  const waiting = performance.now() < fieldOpensAt;
-  if (waiting) opening = setTimeout(showStep, fieldOpensAt - performance.now() + 20);
   const focused = document.activeElement?.closest?.('[data-cell]')?.dataset.cell;
-  arena.draw(field, state.players, { can: waiting ? [] : field.picking, mine: state.me, chosen: phase === 'fight' ? null : field.raids.find((x) => x.by === state.me)?.to ?? null, label: (c) => {
+  arena.draw(field, state.players, { can: field.picking, mine: state.me, faint: phase === 'aim', chosen: phase === 'fight' ? null : field.raids.find((x) => x.by === state.me)?.to ?? null, label: (c) => {
     const owner = state.players.find((p) => p.id === c.owner);
     return owner ? t(c.castle ? 'castleOf' : 'landOf', { name: owner.name }) : t('freeLand');
   } });
   if (focused) arena.node.querySelector(`[data-cell="${focused}"]`)?.focus();
 }
-let fieldOpensAt = 0;
 
 function tapCell(e) {
   if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
@@ -1528,7 +1535,6 @@ function fieldText() {
   const { field, phase, me } = state;
   if (phase === 'intro') return [t('howTo'), ''];
   if (phase === 'fight') {
-    if (fighting()) return [t('fighting'), ''];
     const lines = [];
     const fell = field.fights.filter((f) => f.fell);
     for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(field.lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(field.lords[f.owner]) }));
@@ -1550,18 +1556,33 @@ function fieldText() {
     if (rival) return [t('yourTarget', { name: nameOf(rival) }), t('canChange')];
     return field.picking.length ? [t('chooseTarget'), t('aimHint')] : [t('noTarget'), ''];
   }
-  if (!field.left) return [t('shareDone'), ''];
-  const wait = Math.ceil((fieldOpensAt - performance.now()) / 1000);
-  return [wait > 0 ? t('shareSoon', { n: wait }) : t('takeLand', { n: field.left }), wait > 0 ? t('shareHint') : ''];
+  const { queue, picker } = field.share;
+  const mine = queue.findIndex((q) => q.id === me);
+  if (picker !== me) return [t('picks', { name: nameOf(picker) }), queue[mine].left ? t('yourShare', { n: queue[mine].left }) : t('shareDone')];
+  const { all, left } = queue[mine];
+  return [left ? t('takeLand', { n: left }) : t('shareDone'), t('whyShare', { place: mine + 1, n: all })];
 }
 
 function showStep() {
   if (!['intro', 'aim', 'share', 'fight'].includes(state?.phase) || !state.field) return;
-  const [big, small] = fieldText();
   const box = app.querySelector('.campaign .verdict');
   if (!box) return;
-  box.replaceChildren(el('p.big', big), el('p', small));
+  const now = fighting() && currentFight();
+  if (now) {
+    const mine = [now.by, now.owner].includes(state.me);
+    box.replaceChildren(el('p.big.versusline', el('span', nameOf(now.by)), swords('foe'), el('span', nameOf(now.owner))), el('p', mine ? t('yourFight') : ''));
+  } else {
+    const [big, small] = fieldText();
+    box.replaceChildren(el('p.big', big), el('p', small));
+  }
   showField();
+}
+
+/** Бой, который сейчас показан на поле. */
+function currentFight() {
+  const { fights, step } = state.field;
+  const passed = performance.now() - (fightsEnd - fights.length * step);
+  return fights[Math.min(fights.length - 1, Math.max(0, Math.floor(passed / step)))];
 }
 
 /** Правила перед партией. */
@@ -1578,16 +1599,16 @@ function howTo() {
 
 /** Бои хода по порядку: у кого сумма больше, тот и победил. Строка открывается вместе с боем на поле. */
 function duels() {
-  const { fights, sums } = state.field;
+  const { fights, sums, step } = state.field;
   const side = (id, won) => {
     const p = state.players.find((q) => q.id === id);
     return el(`span.side${won ? '.won' : ''}`, avatar(p), el('span.nick', p.name), el('b', String(sums[id] ?? 0)));
   };
-  const left = performance.now() - (fightsEnd - fights.length * FIGHT.step);
+  const left = performance.now() - (fightsEnd - fights.length * step);
   return el(`ul.duels${fights.length > 4 ? '.many' : ''}`, fights.map((x, i) => {
     const row = el('li', side(x.by, x.won), swords(x.won ? 'foe' : 'raider'), side(x.owner, !x.won));
     row.classList.toggle('mine', [x.by, x.owner].includes(state.me));
-    row.style.animationDelay = `${i * FIGHT.step - left}ms`;
+    row.style.animationDelay = `${i * step - left}ms`;
     return row;
   }));
 }
@@ -1597,11 +1618,10 @@ function fieldStep(fresh) {
   const { field, phase } = state;
   if (fresh) {
     audio.pause();
-    fieldOpensAt = phase === 'share' && field.waitMs ? performance.now() + field.waitMs : 0;
     clearTimeout(fightTimer);
     if (phase === 'fight') {
       const passed = field.fullMs - field.leftMs; // вернувшийся посреди боёв видит их конец
-      const length = FIGHT.start + field.fights.length * FIGHT.step;
+      const length = FIGHT_START + field.fights.length * field.step;
       fightsEnd = passed < 1000 && length < field.fullMs ? performance.now() + length : 0;
       fightTimer = setTimeout(() => {
         if (state?.phase !== 'fight') return;
@@ -1617,10 +1637,16 @@ function fieldStep(fresh) {
       const end = performance.now() + field.leftMs;
       const update = () => {
         count.textContent = Math.max(0, Math.ceil((end - performance.now()) / 1000));
-        if (performance.now() < fieldOpensAt + 300) showStep();
       };
       update();
       ticker = setInterval(update, 200);
+    } else {
+      let shown = null;
+      ticker = setInterval(() => {
+        const now = fighting() && currentFight();
+        if (now && now !== shown) showStep();
+        shown = now;
+      }, 100);
     }
   }
   showStep();
