@@ -90,22 +90,75 @@ async function settlePlayer() {
 
 // ---------- размер ----------
 
-/** На большом экране интерфейс растёт вместе с окном, на низком ноутбуке чуть уменьшается. Телефоны не трогаем. */
-function fit() {
-  const { innerWidth: w, innerHeight: h } = window;
-  const touch = matchMedia('(pointer: coarse)').matches; // пальцу мельчить кнопки нельзя
-  const within = (min, max, value) => Math.min(max, Math.max(min, value));
-  const scale = w >= 1180 ? within(touch ? 1 : 0.88, 5, Math.min(w / 1360, h / 740)) : w > 760 ? within(1, 1.25, Math.min(w / 900, h / 1000)) : 1;
-  document.documentElement.style.setProperty('--fit', scale.toFixed(3));
+/** Если что-то шире экрана, телефон отдаляет страницу, и innerHeight растёт. Возвращаем настоящий размер. */
+function measure() {
+  const w = matchMedia('(pointer: coarse)').matches ? document.documentElement.clientWidth : innerWidth;
+  return { w, h: (innerHeight * w) / innerWidth };
 }
-fit();
-let fitted = innerWidth;
+let view = measure();
+let fittedFor = ''; // экран, под который подобран масштаб
+let scale = 1;
+
+function setScale(value) {
+  scale = value;
+  document.documentElement.style.setProperty('--fit', value.toFixed(3));
+}
+
+/** На большом экране интерфейс растёт вместе с окном, телефоны не трогаем. */
+function idealScale({ w, h }) {
+  const within = (min, max, value) => Math.min(max, Math.max(min, value));
+  if (w <= 760 || h <= 500) return 1;
+  return w > 1180 ? within(0.88, 5, Math.min(w / 1360, h / 740)) : within(0.9, 1.25, Math.min(w / 900, h / 1000));
+}
+
+/** Если экран всё же выше окна, уменьшает его, чтобы не прокручивать. Пальцу совсем мельчить кнопки нельзя. */
+function shrink() {
+  const smallest = matchMedia('(pointer: coarse)').matches ? 0.72 : 0.55;
+  for (let i = 0; i < 6 && scale > smallest; i++) {
+    const extra = document.documentElement.scrollHeight / view.h;
+    if (extra <= 1.001) return;
+    setScale(Math.max(smallest, scale * Math.max(0.8, Math.min(0.99, 1 / extra))));
+  }
+}
+
+/** Масштаб экрана name. Пока экран тот же, он только уменьшается: иначе интерфейс прыгал бы посреди игры. */
+function fit(name) {
+  if (name !== fittedFor) {
+    fittedFor = name;
+    setScale(idealScale(view));
+  }
+  shrink();
+}
+new ResizeObserver(shrink).observe(app); // подгрузились шрифты или вырос список
 addEventListener('resize', () => {
   // Экранная клавиатура меняет только высоту, от неё интерфейс прыгать не должен.
-  if (innerWidth === fitted && matchMedia('(pointer: coarse)').matches) return;
-  fitted = innerWidth;
-  fit();
+  if (measure().w === view.w && matchMedia('(pointer: coarse)').matches && document.activeElement?.matches('input')) return;
+  view = measure();
+  const name = fittedFor;
+  fittedFor = '';
+  fit(name);
 });
+
+// ---------- вкладки ----------
+
+/** На телефоне экран делится на вкладки, на большом экране всё видно сразу. Части помечены data-page. */
+const opened = {};
+function pager(group, names) {
+  opened[group] ??= Object.keys(names)[0];
+  return el('div.seg.tabs', { role: 'group', 'data-group': group }, Object.entries(names).map(([id, text]) =>
+    el('button', { type: 'button', 'data-tab': id, onclick: () => {
+      opened[group] = id;
+      showPage();
+    } }, text)));
+}
+function showPage() {
+  const tabs = app.querySelector('.tabs');
+  if (!tabs) return;
+  const current = opened[tabs.dataset.group];
+  for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.tab === current));
+  for (const part of app.querySelectorAll('[data-page]')) part.classList.toggle('tucked', part.dataset.page !== current);
+  shrink();
+}
 
 // ---------- звук ----------
 
@@ -290,7 +343,7 @@ async function comeBack(old) {
 function enter(connect, name, code = '', past = {}) {
   if (name) store.set('name', name);
   unlockAudio();
-  redraw = () => intro(el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back')));
+  redraw = () => intro([el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back'))]);
   redraw();
   let first = true;
   let seated = 0;
@@ -411,13 +464,19 @@ function secretDisc() {
   return node;
 }
 
-function intro(...content) {
+/** music: панели сервисов. На большом экране они справа под пластинкой, на телефоне на своей вкладке. */
+function intro(content, music) {
   clearInterval(ticker);
   app.replaceChildren(el('header.bar.top', langSwitch()), el('section.home',
     el('div.stack',
-      el('div', el('h1', logoButton('button.logo', wordmark(true))), el('p.lead', t('lead'))),
-      content),
-    el('div.still', { 'aria-hidden': 'true' }, secretDisc(), cassette())));
+      el('div.title', el('h1', logoButton('button.logo', wordmark(true))), el('p.lead', t('lead'))),
+      music && pager('home', { game: t('game'), music: t('music') }),
+      el('div.body', { 'data-page': 'game' }, content)),
+    el('div.side',
+      el('div.still', { 'aria-hidden': 'true', 'data-page': 'game' }, el('div.pile', secretDisc(), cassette())),
+      music && el('div.shelf', { 'data-page': 'music' }, music))));
+  showPage();
+  fit('home');
 }
 
 function startLogin() {
@@ -436,7 +495,7 @@ function startYoutube() {
 function youtubeConsent() {
   redraw = youtubeConsent;
   const link = (href, text) => el('a.btn.quiet.small', { href, target: '_blank', rel: 'noopener' }, text);
-  intro(el('div.form',
+  intro(el('div.form.consent',
     el('p.notice', t('youtubeConsent')),
     el('button.btn', { type: 'button', onclick: startYoutube }, t('youtubeAgree')),
     el('button.btn.light', { type: 'button', onclick: () => home() }, t('back')),
@@ -456,7 +515,7 @@ function loginScreen(error) {
     error && el('p.notice', { role: 'alert' }, error),
     el('button.btn', { type: 'button', onclick: startLogin }, t('spotifyLogin')),
     GOOGLE_CLIENT_ID && el('button.btn', { type: 'button', onclick: youtubeConsent }, t('youtubeLogin')),
-    el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest'))), installHint());
+    el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest')), installHint()));
 }
 
 /** Гость называет от одного до пяти артистов, их популярные треки идут в общий пул. */
@@ -679,17 +738,17 @@ function home() {
   const key = (text, onclick) => el('button.btn.quiet.small', { type: 'button', onclick }, text);
   const service = (id, title, about, keys, ...more) => el(`section.service.${id}`, { 'aria-label': title }, el('div.head', el('span', el('b', title), about && el('small', about)), el('div.keys', keys)), more);
   const amount = (...lists) => t('tracks', { n: lists.flat().length });
-  intro(
+  intro([
     seat && el('button.btn.back', { type: 'button', onclick: () => comeBack(seat) }, t(seat.role === 'solo' ? 'backToGame' : 'backToRoom', seat)),
-    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow]),
+    el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow])], [
     el('div.musicbox',
       visitor && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
         !extra && key(t('moreMusic'), startLogin), sourceSwitches('spotify'))
         : service('spotify', 'Spotify', null, key(t('connect'), startLogin)),
       tube ? service('youtube', 'YouTube Music', amount(tube.likes, tube.playlists), [key(t('refresh'), youtubeConsent), key(t('logout'), leaveYoutube)], sourceSwitches('youtube'))
-        : GOOGLE_CLIENT_ID && service('youtube', 'YouTube Music', null, key(t('connect'), youtubeConsent)),
-      installHint()));
+        : GOOGLE_CLIENT_ID && service('youtube', 'YouTube Music', null, key(t('connect'), youtubeConsent))),
+    installHint()]);
 }
 
 /** Механический счётчик, как на кассетной деке. */
@@ -757,6 +816,7 @@ function render() {
     if (!['play', 'reveal'].includes(state.phase)) scrollTo(0, 0); // после таблицы внизу снова показываем вопрос
   }
   ({ lobby, loading, play: round, reveal: round, final })[state.phase](fresh);
+  fit(['lobby', 'final'].includes(state.phase) ? state.phase : 'game');
 }
 
 async function copyInvite() {
@@ -796,19 +856,24 @@ function lobby(fresh) {
     app.replaceChildren(
       bar(),
       el('p.notice', { 'data-notice': '' }),
-      state.solo ? el('section.invite', el('p.big.solo', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome'))) : el('section.invite', el('div', el('p', t('roomCode')), el('p.big', state.code)), el('button.btn.light', { type: 'button', onclick: copyInvite }, t('invite'))),
+      state.solo ? el('section.invite.alone', el('p.big.solo', t('solo')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('toHome'))) : el('section.invite', el('div', el('p', t('roomCode')), el('p.big', state.code)), el('button.btn.light', { type: 'button', onclick: copyInvite }, t('invite'))),
+      pager('lobby', { mode: t('mode'), setup: t('settings'), people: t(state.solo ? 'records' : 'players') }),
       el('div.lobby',
-        el('section.panel',
+        el('section.panel', { 'data-page': 'mode' },
             el('h2', t('mode')),
             el('div.modes', (state.solo ? SOLO_MODES : MODES).map((id) =>
-              el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('b', t(id)), t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))),
+              el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => send({ type: 'settings', mode: id }) }, el('b', t(id)), el('span', t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))))),
+        el('section.panel', { 'data-page': 'setup' },
+            el('h2', t('settings')),
             el('div.switches', powerSwitch('hard'), powerSwitch('duel', duelName())),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
-            el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
+            el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30]))),
+        el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' })),
+        el('div.launch',
             el('button.btn', { type: 'button', 'data-start': '', onclick: () => send({ type: 'start' }) }, t('start')),
-            el('p.muted', { 'data-wait': '' })),
-        el('section.panel', el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }))));
+            el('p', { 'data-wait': '' }))));
+    showPage();
   }
   const $ = (s) => app.querySelector(s);
   $('[data-notice]').hidden = !state.notice;
@@ -952,7 +1017,7 @@ function board(full) {
         el('td', full ? (duel ? hearts(p, true) : String(stats.best)) : el('span.times', { 'data-x': p.next }, times(p.next))),
         full && el('td', stats.avgMs === null ? t('none') : seconds(stats.avgMs)),
         full && el('td.rounds', markRow(stats.marks)),
-        el('td.score', String(p.score), p.gained ? el('small', p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
+        el('td.score', String(p.score), p.gained ? el('small', { 'data-gain': `+${p.gained}` }, p.multiplier > 1 ? `${p.base} ${times(p.multiplier)}` : `+${p.gained}`) : null));
       if (p.id === state.me) row.classList.add('me');
       if (full && p.place === 1 && p.score) row.classList.add('first');
       if (!p.online || (!full && isWatching(p))) row.classList.add('off');
@@ -1085,6 +1150,7 @@ function typingBox() {
         e.preventDefault();
         active = (active + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
         mark();
+        list.children[active].scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'Enter' && !e.repeat) {
         e.stopPropagation(); // иначе в игре одному этот же Enter сразу пропустит ответ
         tick();
@@ -1175,14 +1241,21 @@ function final(fresh) {
   app.replaceChildren(bar(), el('section.final',
     el('h1', title),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
-    el('div.boardbox', board(true)),
+    finalTabs(),
+    el('div.boardbox', { 'data-page': 'board' }, board(true)),
     state.isHost
-      ? el('div.row', el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')), el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode')))
-      : el('p', t('waitHost')),
+      ? el('div.row.acts', el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')), el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode')))
+      : el('p.acts', t('waitHost')),
     playedList()));
+  showPage();
 }
 
-const playedList = () => state.history?.length > 0 && el('div.stack', el('h2', t('played')), el('ol.played', state.history.map((t) =>
+function finalTabs() {
+  opened.final = 'board';
+  return state.history?.length > 0 && pager('final', { board: t('points'), played: t('music') });
+}
+
+const playedList = () => state.history?.length > 0 && el('div.tracks', { 'data-page': 'played' }, el('h2', t('played')), el('ol.played', state.history.map((t) =>
   el('li', t.cover ? el('img', { src: t.cover, alt: '', loading: 'lazy' }) : el('span.nocover', '♪'), trackLines(t), likes && likeButton(t)))));
 
 function soloFinal() {
@@ -1193,19 +1266,21 @@ function soloFinal() {
     : score && score === best ? t('sameRecord') : best ? t('toRecord', { n: best - score }) : null;
   const fact = (name, value) => el('div', el('dt', name), el('dd', value));
   app.replaceChildren(bar(), el('section.final',
-    el('div', el('h1', t('nPoints', { n: score })), note && el('p.lead', note)),
+    el('div.title', el('h1', t('nPoints', { n: score })), note && el('p.lead', note)),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
-    el('div.boardbox', el('div.scorecard.wide',
+    finalTabs(),
+    el('div.boardbox', { 'data-page': 'board' }, el('div.scorecard.wide',
       el('dl',
         fact(t('mode'), modeName()),
         fact(t('guessed'), `${stats.right}/${stats.total}`),
         fact(t('bestStreak'), String(stats.best)),
         fact(t('avgTime'), stats.avgMs === null ? t('none') : seconds(stats.avgMs))),
       markRow(stats.marks))),
-    el('div.row',
+    el('div.row.acts',
       el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')),
       el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode'))),
     playedList()));
+  showPage();
 }
 
 // Цифры 1–8 отвечают с клавиатуры, Enter в игре одному переходит к следующему раунду.
