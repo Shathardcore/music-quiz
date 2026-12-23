@@ -299,8 +299,13 @@ dialog .btn { flex: 1 1 130px; }
 .mode:nth-child(4) { --spine: #55501f; } .mode:nth-child(5) { --spine: #5a3a2c; } .mode:nth-child(6) { --spine: #34432b; }
 .mode:nth-child(7) { --spine: #4b2733; } .mode:nth-child(8) { --spine: #2c4a48; } .mode:nth-child(9) { --spine: #4f4a30; }
 .modeabout { display: none; }
+@media (min-width: 1181px) {
+  .lobby .pick { flex-wrap: nowrap; gap: 10px; }
+  .lobby .pick .seg button { min-width: 44px; }
+}
+.extra { display: grid; align-items: center; min-height: 56px; } /* место занято всегда, чтобы выбор режима не менял размер */
 [data-twist] .seg { flex: 1; }
-[data-twist] .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
+.lobby [data-twist] .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
 .mode b { font: 700 1.25rem/1.1 var(--serif); }
 @media (hover: hover) { .mode:hover:not(:disabled, [aria-pressed=true]) { transform: translateX(5px); } }
 .mode:active:not(:disabled) { transform: translateX(2px); }
@@ -760,6 +765,7 @@ dialog .btn { flex: 1 1 130px; }
   .switches { grid-template-columns: 1fr 1fr; }
   .lever { width: 70px; }
   .panel[data-page=setup] { grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+  .extra { min-height: 0; }
   .switches { grid-column: 1 / -1; }
   .lobby .pick { flex-wrap: nowrap; }
   .lobby .pick .seg button { min-width: 34px; }

@@ -138,14 +138,18 @@ function fit(name) {
   }
   shrink();
 }
-new ResizeObserver(shrink).observe(app); // подгрузились шрифты или вырос список
+function refit() {
+  const name = fittedFor;
+  fittedFor = '';
+  fit(name);
+}
+new ResizeObserver(shrink).observe(app); // вырос список
+document.fonts.addEventListener('loadingdone', refit); // запасной шрифт шире, по нему размер вышел бы мельче
 addEventListener('resize', () => {
   // Экранная клавиатура меняет только высоту, от неё интерфейс прыгать не должен.
   if (measure().w === view.w && matchMedia('(pointer: coarse)').matches && document.activeElement?.matches('input')) return;
   view = measure();
-  const name = fittedFor;
-  fittedFor = '';
-  fit(name);
+  refit();
 });
 
 // ---------- вкладки ----------
@@ -535,6 +539,7 @@ function langSwitch() {
       setLang(id);
       document.documentElement.lang = id;
       drawn = null;
+      fittedFor = ''; // слова другой длины, размер подбираем заново
       if (state) render();
       else redraw();
       app.querySelector(`.langs [lang=${id}]`)?.focus({ preventScroll: true });
@@ -819,7 +824,8 @@ function home() {
   if (typed) store.set('name', typed);
   const invited = invitedTo();
   const calm = invited || seat; // главная кнопка уже есть, остальные зелёные
-  const newcomer = !likes && myCat() === null;
+  const cats = app.querySelector('.cats');
+  const newcomer = cats ? !cats.hidden : !likes && myCat() === null; // открытый выбор остаётся открытым
   const name = el('input', { value: store.get('name') ?? '', maxlength: 20, autocomplete: 'nickname', required: true });
   const code = el('input', { value: invited, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
   const go = (create) => {
@@ -998,11 +1004,12 @@ function lobby(fresh) {
         el('section.panel', { 'data-page': 'setup' },
             el('h2', t('settings')),
             el('div.switches', powerSwitch('hard'), powerSwitch('duel', duelName())),
-            el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
-            el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
-            el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30]))),
+            el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30])),
+            el('div.extra',
+              el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
+              el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)))),
         el('section.panel', { 'data-page': 'people' }, el('h2', t(state.solo ? 'records' : 'players')), el('ul.people', { 'data-people': '' }),
             state.solo && topButton()),
         el('div.launch',
@@ -1011,7 +1018,6 @@ function lobby(fresh) {
               else send({ type: 'start' });
             } }, t('start')),
             el('p', { 'data-wait': '' }))));
-    showPage();
   }
   const $ = (s) => app.querySelector(s);
   $('[data-notice]').hidden = !state.notice;
@@ -1037,6 +1043,7 @@ function lobby(fresh) {
   $('[data-start]').hidden = !state.isHost;
   $('[data-wait]').hidden = state.isHost;
   $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
+  if (fresh) showPage(); // он подбирает размер, поэтому лишние настройки уже должны быть скрыты
   if (state.solo) {
     $('[data-people]').replaceChildren(...SOLO_MODES.map((mode) => {
       const best = record(mode);
