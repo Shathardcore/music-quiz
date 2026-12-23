@@ -5,6 +5,7 @@ import { LANGS, getLang, number, setLang, t } from './i18n.js';
 import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
+import { reverseClip } from './reverse.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { createRecords } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
@@ -13,9 +14,9 @@ import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'notes', 'typed', 'artists', 'whose'];
+const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose'];
 const NO_DUEL = ['whose']; // владелец лайка там не угадывает
-const NO_HARD = ['typed', 'whose']; // без вариантов-треков хард не действует
+const NO_HARD = ['cover', 'popular', 'typed', 'whose']; // варианты там не песни одного артиста, хард не действует
 const SOLO_MODES = MODES.filter((id) => id !== 'whose');
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -179,6 +180,10 @@ initFeel(() => (canSetVolume ? audio.volume : 0.7));
 let loadedFor = 0;
 let snippets = []; // таймеры коротких отрывков в режиме «С трёх нот»
 let audioFailed = false;
+const RATES = { fast: 1.6, slow: 0.65 }; // высота звука меняется вместе со скоростью, как у пластинки
+let turning = false; // отрывок ещё разворачивается
+let turned = null; // адрес развёрнутого отрывка
+let nextClip = null; // второй трек «Что популярнее», загружается заранее
 
 /** Браузеры разрешают звук только после нажатия, поэтому «разогреваем» плеер на кнопке входа. */
 function unlockAudio() {
@@ -186,25 +191,83 @@ function unlockAudio() {
   audio.play().catch(() => {});
 }
 
-function loadAudio(n, url) {
+/** Скорость отрывка. Смена адреса возвращает плеер к defaultPlaybackRate, поэтому задаём обе. */
+function setRate(rate) {
+  audio.preservesPitch = false;
+  audio.webkitPreservesPitch = false;
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+  audio.loop = rate > 1; // ускоренный отрывок короче раунда
+}
+
+function loadAudio(n, { audio: url, kind, second, picture }) {
   if (loadedFor === n) return;
   loadedFor = n;
   audioFailed = false;
+  turning = false;
+  if (turned) URL.revokeObjectURL(turned);
+  turned = null;
+  const { twist } = state.settings;
+  const reversed = kind === 'backwards' && twist === 'reverse';
+  setRate(kind === 'backwards' ? RATES[twist] ?? 1 : 1);
   stopSnippets();
   audio.pause();
   const ready = () => loadedFor === n && send({ type: 'ready', n });
+  setTimeout(ready, reversed ? 5500 : 2500); // iPhone может не загружать звук заранее, не держим из-за него остальных
+  audio.oncanplaythrough = null;
+  audio.onerror = null;
+  if (kind === 'cover') { // звук только после ответа, ждём картинку
+    const image = new Image();
+    image.onload = ready;
+    image.onerror = ready;
+    image.src = picture;
+    audio.src = url;
+    return;
+  }
+  nextClip = second ? new Audio(second) : null;
   audio.oncanplaythrough = ready;
   audio.onerror = () => {
     if (loadedFor !== n) return;
     audioFailed = true;
     ready();
   };
+  if (reversed) {
+    turning = true;
+    reverseClip(url).then((clip) => {
+      if (loadedFor !== n || !turning) {
+        URL.revokeObjectURL(clip);
+        return;
+      }
+      turning = false;
+      turned = clip;
+      audio.src = clip;
+      audio.load();
+      if (state?.phase === 'play') playAudio();
+    }, (e) => {
+      console.warn(e);
+      if (loadedFor !== n || !turning) return;
+      turning = false;
+      audioFailed = true;
+      ready();
+      if (state?.phase === 'play') playAudio();
+    });
+    return;
+  }
   audio.src = url;
   audio.load();
-  setTimeout(ready, 2500); // iPhone может не загружать звук заранее, не держим из-за него остальных
+}
+
+/** Меняет отрывок посреди раунда. */
+function switchAudio(url) {
+  turning = false;
+  audioFailed = false;
+  audio.pause();
+  audio.src = url;
+  playAudio();
 }
 
 function playAudio() {
+  if (turning) return; // заиграет, когда развернётся
   if (audioFailed) {
     toast(t('clipFailed'));
     return;
@@ -233,6 +296,26 @@ function playSnippets(leftMs) {
     }, Math.max(0, start)));
     snippets.push(setTimeout(() => audio.pause(), Math.max(0, start + Math.min(length, slot - 500))));
   });
+}
+
+/** «Что популярнее»: половину раунда звучит первый вариант, половину второй. Звучащий отмечен. */
+function playPair(leftMs, { audio: first, second }) {
+  stopSnippets();
+  const total = state.settings.seconds * 1000;
+  const half = total / 2 - (total - leftMs);
+  const mark = (now) => app.querySelectorAll('.answer').forEach((b, i) => b.classList.toggle('sounding', i === now));
+  const turn = () => {
+    mark(1);
+    switchAudio(nextClip?.src || second);
+  };
+  if (half <= 0) {
+    turn();
+    return;
+  }
+  mark(0);
+  if (audio.src === first) playAudio();
+  else switchAudio(first);
+  snippets.push(setTimeout(turn, half));
 }
 
 // Пластинка крутится, только пока звучит музыка.
@@ -873,8 +956,8 @@ async function copyInvite() {
   }
 }
 
-function segment(name, values) {
-  return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, String(v))));
+function segment(name, values, label = String) {
+  return el('div.seg', { role: 'group' }, values.map((v) => el('button', { type: 'button', 'data-set': name, 'data-value': v, onclick: () => send({ type: 'settings', [name]: v }) }, label(v))));
 }
 
 const isHard = (mode = state.settings.mode) => state.settings.hard && !NO_HARD.includes(mode);
@@ -887,6 +970,12 @@ function powerSwitch(name, label = name) {
   const lever = el('span.lever', { 'aria-hidden': 'true' });
   lever.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
   return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(label)), t(`${label}About`)), lever);
+}
+
+/** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
+function aboutMode(id) {
+  const picked = id === 'artists' && state.settings.artists.map((a) => a.name).join(', ');
+  return picked || t(state.solo && id === 'liked' ? 'likedSolo' : `${id === 'backwards' ? state.settings.twist : id}About`);
 }
 
 function lobby(fresh) {
@@ -905,11 +994,12 @@ function lobby(fresh) {
               el('button.mode', { type: 'button', 'data-set': 'mode', 'data-value': id, onclick: () => {
                 send({ type: 'settings', mode: id });
                 if (id === 'artists') artistsDialog();
-              } }, el('b', t(id)), el('span', t(state.solo && id === 'liked' ? 'likedSolo' : `${id}About`)))))),
+              } }, el('b', t(id)), el('span', aboutMode(id))))), el('p.modeabout', { 'data-about': '' })),
         el('section.panel', { 'data-page': 'setup' },
             el('h2', t('settings')),
             el('div.switches', powerSwitch('hard'), powerSwitch('duel', duelName())),
             el('div.pick', { 'data-artists': '' }, t('artists'), el('button.btn.quiet.small', { type: 'button', onclick: artistsDialog }, t('edit'))),
+            el('div.pick', { 'data-twist': '' }, segment('twist', ['reverse', 'fast', 'slow'], t)),
             el('div.pick', { 'data-rounds': '' }, t('rounds'), segment('rounds', [5, 10, 15, 20])),
             el('div.pick', { 'data-hearts': '' }, t('lives'), segment('hearts', [3, 5, 7])),
             el('div.pick', t('secondsToAnswer'), segment('seconds', [10, 20, 30]))),
@@ -938,8 +1028,9 @@ function lobby(fresh) {
     b.classList.toggle('off', off);
     b.disabled = !state.isHost || off;
   }
-  const picked = state.settings.artists.map((a) => a.name).join(', ');
-  $('[data-value=artists] span').textContent = picked || t('artistsAbout');
+  for (const id of ['artists', 'backwards']) $(`[data-value=${id}] span`).textContent = aboutMode(id);
+  $('[data-twist]').hidden = state.settings.mode !== 'backwards';
+  $('[data-about]').textContent = aboutMode(state.settings.mode);
   $('[data-artists]').hidden = state.settings.mode !== 'artists' || !state.isHost;
   $('[data-rounds]').hidden = isDuel(); // дуэль идёт, пока не останется один
   $('[data-hearts]').hidden = !isDuel() || state.solo;
@@ -1121,6 +1212,16 @@ function disc(inner, ring) {
   return el('div.disc', ring, el('div.vinyl'), el('div.label', inner), el('i.pin'), arm);
 }
 
+/** Обложка, которая проясняется к концу раунда. */
+function sleeve({ picture, leftMs }, count) {
+  if (!count) return el('div.disc.sleeve.open', el('div.art', el('img', { src: picture, alt: '' })));
+  const total = state.settings.seconds * 1000;
+  const image = el('img', { src: picture, alt: '' });
+  image.style.animationDuration = `${total}ms`;
+  image.style.animationDelay = `${leftMs - total}ms`;
+  return el('div.disc.sleeve', el('div.art', image), count);
+}
+
 function countdownRing(leftMs) {
   const total = state.settings.seconds * 1000;
   const box = el('div');
@@ -1250,7 +1351,7 @@ function gameScreen(discNode, under, main) {
 }
 
 function loading(fresh) {
-  if (state.round) loadAudio(state.n, state.round.audio);
+  if (state.round) loadAudio(state.n, state.round);
   if (fresh && state.round === null) tick({ pitch: 700, body: 90, level: 1.4 }); // пластинка легла на диск
   if (fresh) gameScreen(disc(drawing('span.big', letterG())), null, el('div.verdict', el('p.big', t('loadingRound')), el('p', { 'data-waiting': '' })));
   app.querySelector('[data-waiting]').textContent = state.waiting?.length ? t('waitingFor', { names: state.waiting.join(', ') }) : '';
@@ -1283,14 +1384,14 @@ function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
-  return [el('p.big', t('whatPlays'))];
+  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular' }[r.kind] ?? 'whatPlays'))];
 }
 
 function answerButton(o, i) {
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el(player ? 'button.answer.person' : 'button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
     player ? avatar(player) : el('span.key', { 'aria-hidden': 'true' }, String(i + 1)),
-    el('span.text', el('b', o.title), o.artist && el('span', credits(o))),
+    el('span.text', el('b', o.title), o.artist && el('span', credits(o)), o.rank && el('span.rank', t('popularity', { n: Math.round(o.rank / 10_000) }))),
     el('span.picks'));
 }
 
@@ -1364,7 +1465,7 @@ function round(fresh) {
     const count = el('span.big', { 'aria-hidden': 'true' });
     const label = playing ? count : track.cover ? el('img', { src: track.cover, alt: '' }) : el('span.big', '♪');
     gameScreen(
-      disc(label, playing ? countdownRing(r.leftMs) : null),
+      r.kind === 'cover' ? sleeve(r, playing && count) : disc(label, playing ? countdownRing(r.leftMs) : null),
       track && [trackLines(track), !playing && likes && likeButton(track)],
       [
         el('div.verdict', { 'aria-live': 'polite' },
@@ -1382,16 +1483,26 @@ function round(fresh) {
       };
       update();
       ticker = setInterval(update, 200);
-      if (loadedFor !== state.n) loadAudio(state.n, r.audio);
+      if (loadedFor !== state.n) loadAudio(state.n, r);
       if (r.kind === 'notes') playSnippets(r.leftMs);
-      else playAudio();
+      else if (r.kind !== 'popular' && r.kind !== 'cover') playAudio();
     } else {
       buzz(r.mine !== null && r.correct.includes(r.mine) ? [14, 40, 22] : 30);
     }
     if (!playing && r.kind === 'typed') scrollTo(0, 0); // при вводе экран телефона был прокручен к строке
+    if (playing && r.kind === 'popular') playPair(r.leftMs, r);
     if (!playing && r.kind === 'notes') {
       audio.currentTime = 0;
       playAudio();
+    }
+    if (!playing && r.kind === 'backwards') { // теперь как в жизни
+      setRate(1);
+      if (audio.src === r.audio) playAudio();
+      else switchAudio(r.audio);
+    }
+    if (!playing && r.kind === 'cover') {
+      if (audio.src === r.audio) playAudio();
+      else switchAudio(r.audio);
     }
   }
   const typing = app.querySelector('.typing');

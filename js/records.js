@@ -2,7 +2,7 @@
 // Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
 
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
-const BOARD = /^(typed|(liked|similar|notes|artists)(-hard)?):(5|10|15|20|endless):(10|20|30)$/;
+const BOARD = /^(typed|cover|popular|(liked|similar|notes|artists|backwards)(-hard)?):(5|10|15|20|endless):(10|20|30)$/;
 const isBoard = (board) => BOARD.test(board);
 /** Все таблицы режима: с хардом и без, с любым числом раундов и секунд. Сервер сливает их в одну. */
 export const boardsOf = (mode, endless) => [mode, `${mode}-hard`].flatMap((name) => (endless ? ['endless'] : [5, 10, 15, 20])
@@ -38,7 +38,8 @@ export function createRecords(store) {
       const list = unsent(best, store.get('recordsSent'), card);
       if (!list.length) return;
       const rounds = store.get('recordRounds') ?? {};
-      await call('save', { key: store.get('recordsKey'), ...card, records: list.map(([board, score]) => ({ board, score, rounds: rounds[board] })) });
+      const records = list.map(([board, score]) => ({ board, score, rounds: rounds[board] }));
+      for (let i = 0; i < records.length; i += 40) await call('save', { key: store.get('recordsKey'), ...card, records: records.slice(i, i + 40) }); // больше сервер за раз не берёт
       store.set('recordsSent', { ...card, best });
     };
     return (queue = queue.catch(() => {}).then(run));

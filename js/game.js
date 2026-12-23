@@ -1,6 +1,6 @@
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'notes', 'typed', 'artists', 'whose'];
+export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'typed', 'whose'];
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
 const MAX_PLAYERS = 8; // Spotify пускает владельца и 5 друзей, остальные места для гостей
@@ -13,6 +13,8 @@ const MAX_POINTS = 100; // за мгновенный ответ, к концу �
 const MULTIPLIERS = [1, 1.3, 1.6, 2]; // за первый верный ответ подряд, второй, третий, четвёртый и дальше
 const COLORS = 8;
 const TRIES = 3; // попыток за раунд в режиме «По памяти»
+const TWISTS = ['reverse', 'fast', 'slow']; // что происходит со звуком в режиме backwards
+const RANK_GAP = 60_000; // насколько популярность двух треков (0–1 000 000 в Deezer) должна отличаться, чтобы ответ был честным
 const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
@@ -85,7 +87,7 @@ export class Room {
     Object.assign(this, { code, music, loadMs, revealMs, backMs, graceMs, solo, save });
     this.players = new Map();
     this.hostId = null;
-    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [] };
+    this.settings = { mode: 'liked', hard: false, duel: false, hearts: 3, rounds: 10, seconds: 20, artists: [], twist: 'reverse' };
     this.phase = 'lobby';
     this.used = new Set();
     this.round = null;
@@ -225,6 +227,7 @@ export class Room {
         if (MODES.includes(msg.mode) && !(this.solo && msg.mode === 'whose')) this.settings.mode = msg.mode;
         if (typeof msg.hard === 'boolean') this.settings.hard = msg.hard;
         if (typeof msg.duel === 'boolean') this.settings.duel = msg.duel;
+        if (TWISTS.includes(msg.twist)) this.settings.twist = msg.twist;
         if (Array.isArray(msg.artists)) this.settings.artists = sanitizeArtists(msg.artists);
         if (HEARTS.includes(msg.hearts)) this.settings.hearts = msg.hearts;
         if (ROUNDS.includes(msg.rounds)) this.settings.rounds = msg.rounds;
@@ -417,6 +420,8 @@ export class Room {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
     if (this.settings.mode === 'typed') return this.typedRound(pick);
+    if (this.settings.mode === 'cover') return this.coverRound(pick);
+    if (this.settings.mode === 'popular') return this.popularRound(pick);
     return this.likedRound(pick);
   }
 
@@ -432,6 +437,50 @@ export class Room {
   async typedRound({ track }) {
     const media = await this.music.preview(track);
     return media && this.makeRound(track, [], [], media, { kind: 'liked', ...this.credit(track) });
+  }
+
+  /** Обложка бывает одна у многих песен артиста, поэтому все варианты от разных артистов. */
+  async coverRound({ track }) {
+    const media = await this.music.preview(track);
+    if (!media?.cover) return null;
+    const others = (candidates) => {
+      const picked = [];
+      for (const c of candidates) {
+        if (picked.length < 3 && [track, ...picked].every((o) => !commonArtists(o, c).length)) picked.push(c);
+      }
+      return picked;
+    };
+    let options = others(shuffle([...this.pool.values()]));
+    if (options.length < 3) options = others([...options, ...shuffle(await this.music.similar(track))]);
+    if (options.length < 3) return null;
+    return this.trackRound(track, options, media, { kind: 'liked', ...this.credit(track) });
+  }
+
+  /** Два трека из общего пула, верный тот, который в Deezer слушают чаще. */
+  async popularRound({ track }) {
+    const first = await this.music.popularity(track);
+    if (!first) return null;
+    const rivals = shuffle([...this.pool.values()].filter((t) => t.key !== track.key));
+    // Сначала те, кого ещё не было, и другие артисты.
+    const order = (t) => (this.used.has(t.key) ? 2 : 0) + (commonArtists(t, track).length ? 1 : 0);
+    for (const rival of rivals.sort((a, b) => order(a) - order(b)).slice(0, 8)) {
+      const second = await this.music.popularity(rival).catch(() => null);
+      if (!second || Math.abs(first.rank - second.rank) < RANK_GAP) continue;
+      const pair = shuffle([{ track, media: first }, { track: rival, media: second }]);
+      const best = pair[0].media.rank > pair[1].media.rank ? 0 : 1;
+      const options = pair.map((x) => ({ title: x.track.title, artist: x.track.artist, artists: x.track.artists ?? null, rank: x.media.rank }));
+      this.used.add(pair[1 - best].track.key);
+      const winner = pair[best].track;
+      const round = this.makeRound(winner, options, [best], pair[best].media, { kind: 'liked', ...this.credit(winner) });
+      return { ...round, audio: pair[0].media.audio, second: pair[1].media.audio };
+    }
+    return null;
+  }
+
+  /** Отрывок трека. Задом наперёд играет только такой, который браузер может скачать и развернуть. */
+  async media(track) {
+    if (this.settings.mode === 'backwards' && this.settings.twist === 'reverse') return this.music.reversible(track);
+    return (track.deezer && await this.music.previewById(track.deezer)) || this.music.preview(track);
   }
 
   /** Хард: неверные варианты из песен того же артиста, а если их мало, из spare. */
@@ -457,7 +506,7 @@ export class Room {
   }
 
   async likedRound({ track }) {
-    const media = (track.deezer && await this.music.previewById(track.deezer)) || await this.music.preview(track);
+    const media = await this.media(track);
     if (!media) return null;
     const spare = () => this.music.similar(track);
     let answer = track;
@@ -757,12 +806,14 @@ export class Room {
       })),
       round: r && {
         audio: r.audio,
+        second: r.second ?? null, // «Что популярнее»: отрывок второго варианта
+        picture: this.settings.mode === 'cover' ? r.answer.cover : null,
         kind: this.settings.mode,
         bluff: this.phase !== 'loading' && r.bluffers.has(p.id),
         saver: this.phase !== 'loading' && r.savers.has(p.id), // трек игрока, но без лайка
         // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
-        options: this.phase === 'loading' ? null : options,
+        options: this.phase === 'loading' ? null : open ? options : options.map(({ rank, ...o }) => o),
         mine,
         misses: this.phase === 'play' ? (r.misses.get(p.id) ?? []).map((i) => ({ index: i, ...this.catalog[i], common: commonArtists(this.catalog[i], r.answer) })) : [],
         triesLeft: TRIES - (r.misses.get(p.id)?.length ?? 0),

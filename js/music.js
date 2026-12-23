@@ -106,6 +106,28 @@ export function createMusic() {
     return null;
   }
 
+  /** Отрывок и популярность трека в Deezer. У одной песни бывает много изданий, берём самое популярное. */
+  async function popularity({ title, artist }) {
+    const t = cleanTitle(title);
+    const { data = [] } = await deezer(`/search?limit=25&q=${encodeURIComponent(`${artist} ${t}`)}`);
+    const [best] = data.filter((d) => d.preview && sameArtist(d.artist.name, artist) && sameTitle(d.title, t)).sort((a, b) => b.rank - a.rank);
+    return best ? { audio: best.preview, cover: best.album?.cover_big ?? null, rank: best.rank } : null;
+  }
+
+  /** Отрывок, который можно скачать кодом страницы. Если Deezer этого не разрешает, берём iTunes, там разрешено. */
+  let deezerOpen = true;
+  async function reversible(track) {
+    const open = (media) => fetch(media.audio, { signal: AbortSignal.timeout(6000) }).then((r) => r.ok, () => false);
+    if (deezerOpen) {
+      const d = await findOnDeezer(track).catch(() => null);
+      const media = d?.preview && { audio: d.preview, cover: d.album?.cover_big ?? null };
+      if (media && await open(media)) return media;
+      if (media) deezerOpen = false;
+    }
+    const i = await findOnItunes(track).catch(() => null);
+    return i ? { audio: i.previewUrl, cover: i.artworkUrl100?.replace('100x100', '500x500') ?? null } : null;
+  }
+
   async function artistOf(track) {
     const found = (await findOnDeezer(track))?.artist;
     if (found) return found;
@@ -153,5 +175,5 @@ export function createMusic() {
     return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
-  return { findArtists, artistTracks, preview, similar, sameArtist: sameArtistTracks, previewById };
+  return { findArtists, artistTracks, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
 }

@@ -243,7 +243,7 @@ dialog .btn { flex: 1 1 130px; }
 .top10 .seg button { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
 .top10 .seg .blank:not([aria-pressed=true]) { color: #1a241499; }
 .topkeys { display: grid; gap: 8px; }
-.top10 .seg { flex-wrap: wrap; }
+.topkeys .seg:first-child { display: grid; grid-template-columns: repeat(4, auto); row-gap: 6px; }
 .picker { width: min(460px, calc(100% - 24px)); }
 .picker[open] { display: flex; flex-direction: column; gap: 14px; height: min(560px, calc((var(--screen) - 24px) / var(--fit))); }
 .picker .found { flex: 0 1 auto; min-height: 0; align-content: start; overflow-y: auto; scrollbar-width: thin; color: var(--cream); }
@@ -263,10 +263,14 @@ dialog .btn { flex: 1 1 130px; }
 .faces { display: flex; gap: 8px; }
 .faces button { display: grid; padding: 3px; border-radius: 50%; opacity: .55; }
 .faces button[aria-pressed=true] { opacity: 1; box-shadow: 0 0 0 3px var(--leaf); }
-@media (max-width: 420px) { .top10 .seg button { padding-inline: 4px; font-size: .84rem; } }
+@media (max-width: 420px) {
+  .top10 .seg button { padding-inline: 2px; font-size: .8rem; }
+}
+@media (max-width: 360px) { .topkeys .seg:first-child { grid-template-columns: repeat(3, auto); } }
 @media (max-height: 500px) {
   .top10 { width: min(780px, calc(100% - 24px)); }
   .top10[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; }
+  .topkeys .seg button { padding-inline: 3px; font-size: .84rem; }
   .topfoot { align-self: end; grid-row: 3; }
   .toplist { grid-area: 1 / 2 / 3; }
   .top10 .own { grid-area: 3 / 2; align-self: end; }
@@ -278,7 +282,7 @@ dialog .btn { flex: 1 1 130px; }
 .invite { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
 .invite > div { display: flex; align-items: baseline; gap: 16px; }
 .invite .big { font-size: 2.9rem; letter-spacing: .1em; }
-.lobby { display: grid; gap: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.lobby { display: grid; gap: 20px; grid-template-columns: minmax(0, 1.75fr) repeat(2, minmax(0, 1fr)); }
 .launch { grid-column: 1 / -1; justify-self: center; width: min(100%, 440px); text-align: center; }
 .launch .btn { width: 100%; }
 .panel, .boardbox { background: url(img/grain.webp), linear-gradient(160deg, #ece3bb, #dbcf9c); color: var(--ink); border-radius: 14px; box-shadow: inset 0 1px 0 #ffffffa6, var(--lift); }
@@ -287,12 +291,16 @@ dialog .btn { flex: 1 1 130px; }
 .panel :focus-visible, .boardbox :focus-visible { outline-color: var(--wine); }
 
 /* Режимы: стопка кассетных корешков, выбранный выдвинут */
-.modes { display: grid; gap: 5px; margin-right: 14px; }
+.modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 18px; margin-right: 14px; }
 .mode { position: relative; display: grid; gap: 1px; align-content: center; text-align: left; min-height: 54px; padding: 9px 16px 9px 28px; border-radius: 5px; color: var(--cream); font-size: .93rem; line-height: 1.35;
   background: linear-gradient(#ffffff24, transparent 22% 80%, #0000004d), var(--spine); box-shadow: inset 0 0 0 1px #00000040, 0 2px 4px #0b120980; transition: transform .16s cubic-bezier(.2, .9, .3, 1.3), box-shadow .16s; }
 .mode::before { content: ''; position: absolute; left: 10px; top: 9px; bottom: 9px; width: 6px; border-radius: 2px; background: var(--paper-low); opacity: .55; }
 .mode:nth-child(1) { --spine: #3f5c35; } .mode:nth-child(2) { --spine: #4d5a2b; } .mode:nth-child(3) { --spine: #27402f; }
 .mode:nth-child(4) { --spine: #55501f; } .mode:nth-child(5) { --spine: #5a3a2c; } .mode:nth-child(6) { --spine: #34432b; }
+.mode:nth-child(7) { --spine: #4b2733; } .mode:nth-child(8) { --spine: #2c4a48; } .mode:nth-child(9) { --spine: #4f4a30; }
+.modeabout { display: none; }
+[data-twist] .seg { flex: 1; }
+[data-twist] .seg button { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: 700 .92rem/1.05 Golos, sans-serif; }
 .mode b { font: 700 1.25rem/1.1 var(--serif); }
 @media (hover: hover) { .mode:hover:not(:disabled, [aria-pressed=true]) { transform: translateX(5px); } }
 .mode:active:not(:disabled) { transform: translateX(2px); }
@@ -378,6 +386,15 @@ dialog .btn { flex: 1 1 130px; }
 .arm circle { fill: #9aa886; stroke: #dfe6c9; stroke-width: 1.5; }
 .arm rect { fill: #10160d; stroke: #c9472c; stroke-width: 1.6; }
 .playing .arm { transform: rotate(8deg); }
+.sleeve { container-type: inline-size; }
+.art { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; background: var(--night); box-shadow: var(--lift); }
+.art img { width: 100%; height: 100%; object-fit: cover; animation: clear linear both; }
+@keyframes clear { 0% { filter: blur(15cqw); } 50% { filter: blur(6cqw); } 85% { filter: blur(1.6cqw); } 100% { filter: none; } }
+.sleeve.open img { animation: none; }
+.sleeve > .big { position: absolute; right: 8px; bottom: 8px; min-width: 2em; padding: 4px 8px; border-radius: 8px; background: var(--night); text-align: center; font: 700 1.5rem/1.1 var(--serif); }
+.sleeve.hurry > .big { background: var(--wine); }
+.answer .rank { display: block; font-weight: 700; }
+.sounding { outline: 4px solid var(--leaf); outline-offset: -4px; }
 .ring { position: absolute; inset: 0; transform: rotate(-90deg); width: 100%; height: 100%; }
 .ring circle { fill: none; stroke-width: 1.5; }
 .ring .track { stroke: #161f1299; }
@@ -632,9 +649,11 @@ dialog .btn { flex: 1 1 130px; }
   .lobby > .panel { grid-area: 1 / 1; align-self: start; }
   .lobby h2, .tracks h2 { display: none; }
   .launch { width: 100%; }
-  .modes { gap: 4px; }
+  .modes { gap: 4px 14px; }
   .mode { min-height: 46px; padding-block: 5px; }
-  .mode[aria-pressed=false] span { display: none; }
+  .mode span { display: none; }
+  .modeabout { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mode { padding: 5px 6px 5px 22px; } .mode b { font-size: 1.08rem; }
   .people { gap: 5px 14px; }
 
   .final { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, auto) minmax(0, 1fr) auto; gap: 10px; }
@@ -736,7 +755,7 @@ dialog .btn { flex: 1 1 130px; }
   .lobby { grid-template-columns: minmax(0, 1fr) 150px; grid-template-rows: auto; }
   .launch { grid-column: 2; align-self: center; font-size: .9rem; }
   .launch .btn { padding-inline: 10px; }
-  .modes { grid-template-columns: 1fr 1fr; gap: 4px 18px; }
+  .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; }
   .mode { min-height: 42px; }
   .switches { grid-template-columns: 1fr 1fr; }
   .lever { width: 70px; }

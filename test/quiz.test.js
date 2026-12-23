@@ -5,6 +5,7 @@ import { cleanTitle, trackKey } from '../js/music.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
 import { boardsOf, createRecords, unsent } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
+import { backwards, toWav } from '../js/reverse.js';
 import { toTracks } from '../js/spotify.js';
 import { isReturn, toTracks as fromYoutube } from '../js/youtube.js';
 
@@ -677,4 +678,65 @@ test('список артистов ограничен пятью, чужие а
   assert.equal(list.length, 5);
   assert.deepEqual(list[0], { id: 1, name: 'a0', picture: 'https://cdn-images.dzcdn.net/images/a.jpg' });
   assert.equal(list[1].picture, null);
+});
+
+/** Игра одному до ответа на раунд n. */
+async function untilReveal(p, n) {
+  await p.until((m) => m.phase === 'play' && m.n === n);
+  const { round } = p.last;
+  p.send({ type: 'answer', n, choice: 0 });
+  return [round, (await p.until((m) => m.phase === 'reveal' && m.n === n)).round];
+}
+
+test('«Обложка»: все варианты от разных артистов, картинка есть с начала раунда', async (t) => {
+  const music = { ...fakeMusic, preview: async (x) => ({ audio: `https://x/${x.title}.mp3`, cover: `https://x/${x.title}.jpg` }) };
+  const { client } = await setup(t, music);
+  const a = await client('anna');
+  // Из шести треков только два артиста, остальных двоих нужно взять из похожих.
+  a.send({ type: 'likes', tracks: [...tracks('A', 1), ...Array.from({ length: 5 }, (_, i) => ({ title: `B ${i}`, artist: 'B' }))] });
+  a.send({ type: 'settings', mode: 'cover' });
+  a.send({ type: 'start' });
+  const [play, open] = await untilReveal(a, 1);
+  assert.equal(play.picture, `https://x/${open.answer.title}.jpg`);
+  assert.equal(new Set(play.options.map((o) => o.artist)).size, 4);
+});
+
+test('«Что популярнее»: верный вариант популярнее, числа видны только после ответа', async (t) => {
+  const rank = (x) => 100_000 * (1 + Number(x.title.at(-1)));
+  const music = { ...fakeMusic, popularity: async (x) => ({ audio: `https://x/${x.title}.mp3`, cover: null, rank: rank(x) }) };
+  const { client } = await setup(t, music);
+  const a = await client('anna');
+  a.send({ type: 'likes', tracks: tracks('A', 8) });
+  a.send({ type: 'settings', mode: 'popular' });
+  a.send({ type: 'start' });
+  const [play, open] = await untilReveal(a, 1);
+  assert.equal(play.options.length, 2);
+  assert.ok(play.options.every((o) => !('rank' in o)));
+  assert.deepEqual([play.audio, play.second], play.options.map((o) => `https://x/${o.title}.mp3`));
+  const [x, y] = open.options.map((o) => o.rank);
+  assert.deepEqual(open.correct, [x > y ? 0 : 1]);
+});
+
+test('«Задом наперёд» берёт отрывок, который можно развернуть', async (t) => {
+  const { client } = await setup(t, { ...fakeMusic, reversible: async () => ({ audio: 'https://x/open.mp3', cover: null }) });
+  const a = await client('anna');
+  a.send({ type: 'likes', tracks: tracks('A', 8) });
+  a.send({ type: 'settings', mode: 'backwards' });
+  a.send({ type: 'start' });
+  const [play] = await untilReveal(a, 1);
+  assert.equal(play.audio, 'https://x/open.mp3');
+  a.send({ type: 'lobby' });
+  a.send({ type: 'settings', twist: 'slow' });
+  a.send({ type: 'start' });
+  const [slow] = await untilReveal(a, 1);
+  assert.notEqual(slow.audio, 'https://x/open.mp3'); // ускоренному и замедленному подходит любой
+});
+
+test('звук разворачивается и записывается в WAV', () => {
+  const mono = backwards([Float32Array.of(0, 0.5, 1), Float32Array.of(0, 0.5, 0)]);
+  assert.deepEqual([...mono], [0.5, 0.5, 0]);
+  const wav = new DataView(toWav(mono, 8000));
+  assert.equal(wav.byteLength, 50);
+  assert.equal(wav.getUint32(24, true), 8000);
+  assert.deepEqual([wav.getInt16(44, true), wav.getInt16(48, true)], [16383, 0]);
 });
