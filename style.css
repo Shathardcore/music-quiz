@@ -104,14 +104,17 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .still { container-type: size; display: grid; place-items: center; }
 .pile { position: relative; width: min(100cqw, 106cqh, 600px); aspect-ratio: 1.1; }
 @container (max-height: 90px) { .pile { display: none; } }
-/* Над панелями места по высоте мало: пластинка целиком во всю высоту, кассета лежит на её краю */
+/* В окне пластинка в полтора раза с лишним шире кассеты, кассета лежит на её нижнем краю */
 @media (min-width: 761px) and (min-height: 501px) {
-  .home:has(.shelf) .still { min-height: 170px; }
-  .home:has(.shelf) .pile { width: 100%; height: 100%; aspect-ratio: auto; }
-  .home:has(.shelf) .pile > * { --disc: min(100cqh, 48cqw, 340px); top: auto; right: auto; }
-  .home:has(.shelf) .still .disc { width: var(--disc); left: calc(50% - var(--disc) * .14); bottom: 0; }
-  .home:has(.shelf) .cassette { width: calc(var(--disc) * .98); left: calc(50% - var(--disc) * .84); bottom: calc(var(--disc) * .06); }
+  .home .pile { width: 100%; height: 100%; aspect-ratio: auto; }
+  .home .pile > * { --disc: min(88cqh, 68cqw, 500px); --low: calc(50cqh - var(--disc) / 2); top: auto; right: auto; }
+  .home .still .disc { inset: auto; width: var(--disc); left: calc(50% - var(--disc) * .36); bottom: var(--low); }
+  .home .cassette { width: calc(var(--disc) * .6); left: calc(50% - var(--disc) * .64); bottom: calc(var(--low) + var(--disc) * .05); }
+  .home:has(.shelf) .still { min-height: 190px; }
+  .home:has(.shelf) .pile > * { --disc: min(100cqh, 48cqw, 360px); --low: 0px; }
 }
+/* Над пластинкой пусто, поэтому она выше своей строки */
+@media (min-width: 761px) and (min-height: 501px) and (orientation: landscape) { .home:has(.shelf) .pile > * { --disc: min(122cqh, 52cqw, 360px); } }
 .still .disc { position: absolute; width: 74%; right: 0; top: 0; }
 .still .arm { display: none; }
 .still .disc { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
@@ -123,7 +126,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Общие линии: логотип вровень с пластинкой, форма от верха панелей до их низа */
 @media (min-width: 901px) and (min-height: 501px), (min-width: 761px) and (min-height: 501px) and (orientation: landscape) {
-  .home:has(.shelf) { grid-template-rows: 170px auto; }
+  .home:has(.shelf) { grid-template-rows: 190px auto; }
   .home:has(.shelf) > .stack { display: contents; }
   .home:has(.shelf) .title { align-self: center; }
   .home:has(.shelf) .side { grid-area: 1 / 2 / span 2; }
