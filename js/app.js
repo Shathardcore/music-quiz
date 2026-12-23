@@ -89,6 +89,10 @@ async function settlePlayer() {
   await claim(playerId());
 }
 
+// Чем игрок пользуется сейчас: от этого зависит, видна ли рамка фокуса (см. style.css).
+addEventListener('pointerdown', () => document.documentElement.classList.add('pointing'), true);
+addEventListener('keydown', () => document.documentElement.classList.remove('pointing'), true);
+
 // ---------- размер ----------
 
 /** Если что-то шире экрана, телефон отдаляет страницу, и innerHeight растёт. Возвращаем настоящий размер. */
