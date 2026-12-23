@@ -73,6 +73,15 @@ function jsonp(url) {
 
 const deezer = (path) => (typeof document === 'undefined' ? getJson : jsonp)(`https://api.deezer.com${path}`);
 
+/** У артиста без фото в адресе картинки нет её номера. */
+const hasPhoto = (artist) => /\/images\/artist\/[0-9a-f]{32}\//.test(artist?.picture_big ?? '');
+// Тот же голос под другим именем: рядом их ставить нельзя, а из данных Deezer это не видно.
+const SAME_VOICE = [['Miyagi', 'Эндшпиль', 'Andy Panda', 'Miyagi & Эндшпиль', 'Miyagi & Andy Panda'], ['Кино', 'Виктор Цой'], ['Гражданская Оборона', 'Егор Летов'], ['Баста', 'Ноггано', 'Нинтендо'], ['Eminem', 'D12', 'Bad Meets Evil'], ['Queen', 'Freddie Mercury'],
+  ['Наутилус Помпилиус', 'Вячеслав Бутусов', 'Ю-Питер'], ['Nirvana', 'Foo Fighters'], ['The Beatles', 'Paul McCartney', 'John Lennon', 'George Harrison', 'Wings'], ['Genesis', 'Phil Collins', 'Peter Gabriel'],
+  ['The Police', 'Sting'], ['Oasis', "Noel Gallagher's High Flying Birds", 'Liam Gallagher', 'Beady Eye'], ['Soundgarden', 'Audioslave', 'Chris Cornell'], ['Slipknot', 'Stone Sour', 'Corey Taylor'],
+  ['Linkin Park', 'Fort Minor', 'Mike Shinoda'], ['Black Sabbath', 'Ozzy Osbourne'], ['Radiohead', 'Thom Yorke'], ['Агата Кристи', 'Глеб Самойлов', 'Вадим Самойлов'], ['Сплин', 'Александр Васильев']].map((list) => list.map(norm));
+const KNOWN = 1000; // у артистов с меньшим числом фанатов вместо фото часто обложка
+
 export function createMusic() {
   const similarCache = new Map(); // id артиста → [{id, title, artist}]
 
@@ -142,6 +151,24 @@ export function createMusic() {
     return count ? { artist: track.artist, fans: count, picture: picture ?? null } : null;
   }
 
+  /**
+   * «Чей голос»: отрывок, исполнитель с фото и похожие на него артисты с фото. Участников фита среди похожих нет:
+   * они тоже звучат на записи.
+   */
+  async function voice(track) {
+    const found = await findOnDeezer(track);
+    if (!found?.preview || !hasPhoto(found.artist) || found.artist.picture_big.includes(found.album?.md5_image || '-')) return null;
+    const { id } = found.artist;
+    const [{ data: related = [] }, full, { data: hits = [] }] = await Promise.all([deezer(`/artist/${id}/related?limit=25`), deezer(`/track/${found.id}`), deezer(`/artist/${id}/top?limit=50`)]);
+    // С кем артист пел хоть в одном известном треке, тот может звучать и здесь.
+    const partners = [full, ...hits].flatMap((t) => (t.contributors ?? []).map((c) => c.name));
+    const twins = SAME_VOICE.filter((list) => list.includes(norm(track.artist)) || list.includes(norm(found.artist.name))).flat();
+    const names = [track.artist, ...(track.artists ?? '').split(', '), ...partners, ...twins].filter(Boolean);
+    const rivals = related.filter((a) => hasPhoto(a) && a.nb_fan >= KNOWN && !names.some((name) => sameArtist(name, a.name)));
+    const person = (a, name = a.name) => ({ title: name, photo: a.picture_big });
+    return { media: { audio: found.preview, cover: found.album?.cover_big ?? null }, singer: person(found.artist, track.artist), rivals: rivals.map((a) => person(a)) };
+  }
+
   /** Другие популярные треки того же артиста. */
   async function sameArtistTracks(track) {
     const artist = await artistOf(track);
@@ -182,5 +209,5 @@ export function createMusic() {
     return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
-  return { findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
+  return { voice, findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
 }

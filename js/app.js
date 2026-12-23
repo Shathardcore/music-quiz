@@ -15,9 +15,9 @@ import * as youtube from './youtube.js';
 
 const app = document.getElementById('app');
 const toastBox = document.getElementById('toast');
-const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'whose', 'conquest'];
+const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'voice', 'whose', 'conquest'];
 const NO_DUEL = ['whose', 'conquest']; // владелец лайка там не угадывает, а у «Захвата» свои замки
-const NO_TYPED = ['cover', 'popular', 'whose', 'conquest']; // там нет строки ввода: одна обложка бывает у многих песен
+const NO_TYPED = ['cover', 'popular', 'voice', 'whose', 'conquest']; // там нет строки ввода: одна обложка бывает у многих песен
 const SOLO_MODES = MODES.filter((id) => !['whose', 'conquest'].includes(id));
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 
@@ -205,10 +205,11 @@ function setRate(rate) {
   audio.loop = rate > 1; // ускоренный отрывок короче раунда
 }
 
-function loadAudio(n, { audio: answer, kind, clips, picture }) {
+function loadAudio(n, { audio: answer, kind, clips, picture, photos }) {
   const url = clips?.[0] ?? answer;
   if (loadedFor === n) return;
   loadedFor = n;
+  for (const photo of photos ?? []) new Image().src = photo;
   audioFailed = false;
   turning = false;
   if (turned) URL.revokeObjectURL(turned);
@@ -1121,7 +1122,7 @@ function lobby(fresh) {
     $('[data-wait]').textContent = t(table ? 'counted' : 'notCounted');
     const mine = TABLES.filter(bestIn);
     $('[data-people]').replaceChildren(...mine.length
-      ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', t(id)), bestIn(id).typed && typedMark(), el('b.points', String(bestIn(id).score))))
+      ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', el('span', t(id)), bestIn(id).typed && typedMark()), el('b.points', String(bestIn(id).score))))
       : [el('li.empty', t('noRecords'))]);
     return;
   }
@@ -1744,7 +1745,7 @@ function question(r) {
   if (isWatching(self())) return [el('p.big', t('watching'))];
   if (r.bluff) return [el('p.big', t(r.saver ? 'yourMusic' : member() ? 'yourLike' : 'yourArtist')), el('p', t('bluffHint'))];
   if (r.kind === 'whose') return [el('p.big', t(state.players.some((p) => p.guest || p.saved) ? 'whoseMusic' : 'whoLiked'))];
-  return [el('p.big', t({ cover: 'whoseCover', popular: 'whichPopular', higher: 'higherAsk' }[r.kind] ?? 'whatPlays')), state.field && el('p', whyGuess())];
+  return [el('p.big', t({ cover: 'whoseCover', voice: 'whoSings', popular: 'whichPopular', higher: 'higherAsk' }[r.kind] ?? 'whatPlays')), state.field && el('p', whyGuess())];
 }
 
 /** «Выше или ниже»: прошлый артист с числом фанатов и новый, у него число видно после ответа. */
@@ -1757,6 +1758,10 @@ function answerButton(o, i) {
   if (o.way) {
     return el('button.answer.way', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
       el('span.key', { 'aria-hidden': 'true' }, String(i + 1)), el('span.text', el('b', `${o.way === 'up' ? `▲ ${t('wayUp')}` : `▼ ${t('wayDown')}`}`)), el('span.picks'));
+  }
+  if (o.photo) {
+    return el('button.answer.photo', { type: 'button', 'aria-label': o.title ?? t('photoN', { n: i + 1 }), onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
+      el('img', { src: o.photo, alt: '' }), el('span.key', { 'aria-hidden': 'true' }, String(i + 1)), o.title && el('b', o.title), el('span.picks'));
   }
   const player = o.player && state.players.find((p) => p.id === o.player);
   return el(player ? 'button.answer.person' : 'button.answer', { type: 'button', onclick: () => send({ type: 'answer', n: state.n, choice: i }) },
@@ -1842,7 +1847,7 @@ function round(fresh) {
           playing ? question(r) : [el('p.big', verdict()), el('p', duelText() || originText(r.origin))],
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
-        state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
+        state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.kind === 'voice' ? 'div.answers.photos' : r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
         state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults')),
       ]);
     if (playing) {

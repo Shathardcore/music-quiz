@@ -394,6 +394,17 @@ test('«По памяти» в «Похожих»: загаданный трек
   assert.equal(new Set(list.map((o) => `${o.title}|${o.artist}`)).size, list.length);
 });
 
+test('«Чей голос»: до ответа видны только фото, потом имена', async (t) => {
+  const { client } = await setup(t, { ...fakeMusic, voice: async (track) => ({ media: { audio: 'https://x/v.mp3', cover: null }, singer: { title: track.artist, photo: 'me' }, rivals: ['r1', 'r2', 'r3', 'r4'].map((photo) => ({ title: `name ${photo}`, photo })) }) });
+  const a = await client('anna', '', answerWith(0));
+  a.send({ type: 'likes', tracks: tracks('A', 12) });
+  a.send({ type: 'settings', mode: 'voice', typed: true, rounds: 5 });
+  a.send({ type: 'start' });
+  await a.until((m) => m.phase === 'final');
+  for (const m of a.all.filter((s) => s.phase === 'play')) assert.ok(m.round.options.length === 4 && m.round.options.every((o) => Object.keys(o).join() === 'photo'));
+  for (const { round } of a.all.filter((s) => s.phase === 'reveal')) assert.deepEqual([round.options[round.correct[0]].title, round.options[round.correct[0]].photo], [round.answer.artist, 'me']);
+});
+
 /** Дуэль, где каждый отвечает по плану: '+' верно, '-' мимо, '.' молчит. */
 async function duel(t, plans, options) {
   const { client } = await setup(t, fakeMusic, options);

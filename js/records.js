@@ -2,7 +2,7 @@
 // Туда уходят введённое имя, очки и номер котёнка, а фото из Spotify только по выбору игрока. Музыка не уходит.
 
 const URL = 'https://gamezus.shathardcore.workers.dev/records/';
-const BOARD = /^(typed|cover|popular|(liked|similar|notes|artists|backwards)(-hard|-typed)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
+const BOARD = /^(typed|cover|popular|voice|(liked|similar|notes|artists|backwards)(-hard|-typed)?):(5|10|15|20|endless):(10|20|30)$|^higher:endless:(10|20|30)$/;
 const isBoard = (board) => BOARD.test(board);
 const SONGS = ['liked', 'similar', 'artists', 'notes', 'backwards']; // угадывают трек по звуку
 /**
@@ -21,9 +21,9 @@ export function tableOf(board) {
   // «По памяти» раньше был режимом на лайках
   return rounds !== '10' ? null : kind === 'typed' ? 'liked' : kind.split('-')[0];
 }
-export const TABLES = [...SONGS, 'cover', 'popular', 'higher', 'endless'];
+export const TABLES = [...SONGS, 'cover', 'popular', 'higher', 'voice', 'endless'];
 /** Доски сервера, из которых складывается таблица. */
-export const boardsOf = (table) => ['higher', 'typed', 'cover', 'popular', ...SONGS.flatMap((k) => [`${k}-hard`, `${k}-typed`])]
+export const boardsOf = (table) => ['higher', 'typed', 'cover', 'popular', 'voice', ...SONGS.flatMap((k) => [`${k}-hard`, `${k}-typed`])]
   .flatMap((k) => [`${k}:10:20`, `${k}:endless:20`]).filter((board) => tableOf(board) === table);
 
 /** Прежние рекорды режима «По памяти» получают тот же множитель, что и рубильник. Возвращает новое содержимое или null. */

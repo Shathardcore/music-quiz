@@ -1,7 +1,7 @@
 import { Campaign } from './campaign.js';
 import { cleanTitle, norm, trackKey } from './music.js';
 
-export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'whose', 'conquest'];
+export const MODES = ['liked', 'similar', 'artists', 'notes', 'backwards', 'cover', 'popular', 'voice', 'whose', 'conquest'];
 export const TYPED_MODES = ['liked', 'similar', 'artists', 'notes', 'backwards']; // где можно вписать название вместо выбора из четырёх
 const ROUNDS = [5, 10, 15, 20];
 const SECONDS = [10, 20, 30];
@@ -528,6 +528,7 @@ export class Room {
   pickRound(pick) {
     if (this.settings.mode === 'similar') return this.similarRound(pick);
     if (this.settings.mode === 'whose') return this.whoseRound(pick);
+    if (this.settings.mode === 'voice') return this.voiceRound(pick);
     if (this.settings.mode === 'cover') return this.coverRound(pick);
     if (this.isHigher()) return this.higherRound(pick);
     if (this.settings.mode === 'popular') return this.popularRound(pick);
@@ -540,6 +541,14 @@ export class Room {
     const options = this.contenders.map((id) => ({ title: this.names.get(id), player: this.players.get(id)?.publicId }));
     const correct = track.owners.map((id) => this.contenders.indexOf(id)).filter((i) => i >= 0);
     return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track) }, track);
+  }
+
+  /** Четыре фото, на одном тот, кто поёт. Неверные из самых похожих, чтобы жанр ничего не выдал. */
+  async voiceRound({ track }) {
+    const found = await this.music.voice(track);
+    if (!found || found.rivals.length < 3) return null;
+    const options = shuffle([found.singer, ...shuffle(found.rivals.slice(0, 10)).slice(0, 3)]);
+    return this.makeRound(track, options, [options.indexOf(found.singer)], found.media, { kind: 'liked', ...this.credit(track) });
   }
 
   /** Обложка бывает одна у многих песен артиста, поэтому все варианты от разных артистов. */
@@ -945,6 +954,7 @@ export class Room {
       round: r && {
         audio: r.audio,
         clips: r.clips ?? null, // «Что популярнее»: отрывки всех вариантов по порядку
+        photos: this.settings.mode === 'voice' ? r.options.map((o) => o.photo) : null, // чтобы загрузились до начала раунда
         picture: this.settings.mode === 'cover' ? r.answer.cover : null,
         versus: r.versus && this.phase !== 'loading' ? { prev: r.versus.prev, next: open ? r.versus.next : { ...r.versus.next, fans: null } } : null,
         typed: this.isTyped(),
@@ -953,7 +963,7 @@ export class Room {
         saver: this.phase !== 'loading' && r.savers.has(p.id), // трек игрока, но без лайка
         // В «Чей лайк» угадывают игрока, поэтому сам трек виден сразу.
         about: this.settings.mode === 'whose' && this.phase !== 'loading' ? shown(r.answer) : null,
-        options: this.phase === 'loading' ? null : open ? options : options.map(({ rank, ...o }) => o),
+        options: this.phase === 'loading' ? null : open ? options : options.map(({ rank, ...o }) => (o.photo ? { photo: o.photo } : o)), // имя под фото выдало бы ответ
         mine,
         muted: this.phase !== 'loading' && this.campaign ? r.wrong.slice(0, this.campaign.muted(p.id)) : [], // что убрал усилитель
         misses: this.phase === 'play' ? (r.misses.get(p.id) ?? []).map((i) => ({ index: i, ...this.catalog[i], common: commonArtists(this.catalog[i], r.answer) })) : [],
