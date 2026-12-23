@@ -30,7 +30,7 @@ function rim(radius) {
   return out;
 }
 
-export function createBoard(ids) {
+export function createBoard(ids, teams = null) {
   const radius = radiusFor(ids.length);
   const cells = {};
   for (let r = -radius; r <= radius; r++) {
@@ -44,8 +44,8 @@ export function createBoard(ids) {
     radius,
     cells,
     ids: [...ids],
-    teams: null, // {id: номер команды} для командной игры; без неё каждый сам за себя
-    lords: {}, // чей замок взяли: кому теперь помогает
+    teams, // {id: номер команды} для командной игры; без неё каждый сам за себя
+    lords: {}, // чей замок взяли: кому теперь помогает. В команде это уцелевший товарищ, пока такой есть
     fallen: [], // в каком порядке падали замки
     bonus: Object.fromEntries(ids.map((id) => [id, 0])),
     turn: 0,
@@ -64,7 +64,8 @@ export function lordOf(b, id) {
   while (b.lords[lord]) lord = b.lords[lord];
   return lord;
 }
-const sideOf = (b, id) => (b.teams ? `team${b.teams[lordOf(b, id)]}` : lordOf(b, id));
+const sideOf = (b, id) => (b.teams ? b.teams[lordOf(b, id)] : lordOf(b, id));
+const teamSize = (b, id) => b.ids.filter((x) => b.teams?.[x] === b.teams?.[id]).length;
 export const allies = (b, one, two) => sideOf(b, one) === sideOf(b, two);
 export const oneSideLeft = (b) => new Set(b.ids.map((id) => sideOf(b, id))).size === 1;
 
@@ -78,9 +79,13 @@ export function shareOut(b, order) {
   let left = freeCells(b).length;
   const base = Math.ceil(left / (order.length * (SHARES - b.turn + 1)));
   b.quota = {};
+  const sizes = b.ids.map((id) => teamSize(b, id));
+  const pair = b.teams && new Set(Object.values(b.teams)).size === 2;
   order.forEach((id, i) => {
     const wanted = base + (i === 0 ? 1 : i === order.length - 1 ? -1 : 0);
-    b.quota[id] = Math.min(left, wanted);
+    // Двое против троих: у меньшей из двух команд меньше нападений, поэтому земли у каждого чуть больше.
+    const extra = pair && teamSize(b, id) < Math.max(...sizes) ? 1 : 0;
+    b.quota[id] = Math.min(left, wanted + extra);
     left -= b.quota[id];
   });
   // В последнем разделе ничего не остаётся ничьим.
@@ -150,7 +155,7 @@ export function fight(b, sums) {
     const lord = lordOf(b, f.by);
     for (const cell of Object.values(b.cells)) if (cell.owner === f.owner) cell.owner = lord;
     Object.assign(b.cells[f.to], { castle: false, ruin: true, taken: true });
-    b.lords[f.owner] = lord;
+    b.lords[f.owner] = b.ids.find((id) => id !== f.owner && !b.lords[id] && allies(b, id, f.owner)) ?? lord;
     b.fallen.push(f.owner);
   }
   b.fights = fights;
@@ -161,15 +166,25 @@ export function fight(b, sums) {
 
 const worth = (c) => (c.castle ? VALUE.castle : c.taken ? VALUE.taken : VALUE.land);
 
-/** Очки земли и отбитых атак. У помощника они те же, что у того, кому он помогает. */
+/** Очки земли и отбитых атак, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
 export function landScore(b, id) {
-  const lord = lordOf(b, id);
-  const land = Object.values(b.cells).reduce((n, c) => n + (c.owner === lord ? worth(c) : 0), 0);
-  return land + b.ids.reduce((n, other) => n + (lordOf(b, other) === lord ? b.bonus[other] : 0), 0);
+  const land = Object.values(b.cells).reduce((n, c) => n + (c.owner && allies(b, c.owner, id) ? worth(c) : 0), 0);
+  const sum = land + b.ids.reduce((n, other) => n + (allies(b, other, id) ? b.bonus[other] : 0), 0);
+  return b.teams ? Math.round(sum / teamSize(b, lordOf(b, id))) : sum;
 }
 
 /** Места: сначала хозяева по очкам, сразу за каждым его помощники, последний взятый выше. */
 export function ranking(b, music) {
   const lords = b.ids.filter((id) => lordOf(b, id) === id).sort((x, y) => landScore(b, y) - landScore(b, x) || music(y) - music(x));
   return lords.flatMap((lord) => [lord, ...b.fallen.filter((id) => lordOf(b, id) === lord).reverse()]);
+}
+
+/** Команды по местам: сначала по очкам, а павшая целиком идёт сразу за той, которой помогает. */
+export function teamRanking(b, music) {
+  const teams = [...new Set(b.ids.map((id) => b.teams[id]))].map((n) => b.ids.filter((id) => b.teams[id] === n));
+  const total = (team) => team.reduce((n, id) => n + music(id), 0) / team.length;
+  const own = (team) => sideOf(b, team[0]) === b.teams[team[0]];
+  const fellAt = (team) => Math.max(...team.map((id) => b.fallen.indexOf(id)));
+  const alive = teams.filter(own).sort((x, y) => landScore(b, y[0]) - landScore(b, x[0]) || total(y) - total(x));
+  return alive.flatMap((team) => [team, ...teams.filter((t) => !own(t) && allies(b, t[0], team[0])).sort((x, y) => fellAt(y) - fellAt(x))]);
 }

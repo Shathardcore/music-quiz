@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aim, allies, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, targets, turnsFor } from '../js/board.js';
+import { aim, allies, claim, claims, createBoard, fight, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, targets, teamRanking, turnsFor } from '../js/board.js';
 
 const ids = (n) => ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].slice(0, n);
 const castleOf = (b, id) => Object.keys(b.cells).find((k) => b.cells[k].castle && b.cells[k].owner === id);
@@ -90,4 +90,38 @@ test('в команде на своих не нападают', () => {
   const b = divided(4);
   b.teams = { a: 1, b: 1, c: 2, d: 2 };
   assert.ok(targets(b, 'a').every((k) => ['c', 'd'].includes(b.cells[k].owner)));
+});
+
+test('павший помогает своей команде, а команда целиком переходит к тем, кто взял последний замок', () => {
+  const b = createBoard(ids(6), { a: 0, b: 0, c: 1, d: 1, e: 2, f: 2 });
+  for (const cell of Object.values(b.cells)) cell.owner ??= 'a';
+  const take = (by, owner) => {
+    const castle = castleOf(b, owner);
+    b.cells[castle].towers = 1;
+    b.aims = { [by]: castle };
+    fight(b, { [by]: 200, [owner]: 100 });
+  };
+  take('a', 'c');
+  assert.equal(lordOf(b, 'c'), 'd');
+  assert.ok(Object.values(b.cells).every((c) => c.owner !== 'c'));
+  assert.ok(allies(b, 'c', 'd') && !allies(b, 'c', 'a'));
+  assert.equal(landScore(b, 'c'), landScore(b, 'd'));
+  take('b', 'd');
+  assert.ok(allies(b, 'c', 'b') && allies(b, 'd', 'a'));
+  assert.deepEqual(teamRanking(b, () => 0), [['a', 'b'], ['c', 'd'], ['e', 'f']]);
+  assert.ok(!oneSideLeft(b));
+  take('c', 'e');
+  take('d', 'f');
+  assert.ok(oneSideLeft(b));
+  assert.deepEqual(teamRanking(b, () => 0).map((team) => team[0]), ['a', 'e', 'c']);
+});
+
+test('очки команды: среднее на игрока, меньшей из двух команд больше земли', () => {
+  const teams = { a: 0, b: 0, c: 0, d: 1, e: 1 };
+  const b = createBoard(ids(5), teams);
+  assert.equal(landScore(b, 'a'), 10);
+  assert.equal(landScore(b, 'd'), 10);
+  b.turn = 1;
+  shareOut(b, ['a', 'd', 'b', 'e', 'c']);
+  assert.ok(b.quota.d > b.quota.b);
 });

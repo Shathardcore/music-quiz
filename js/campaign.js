@@ -1,4 +1,4 @@
-import { aim, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, sourceOf, targets, turnsFor, warTurn } from './board.js';
+import { aim, claim, claims, createBoard, fight, isSharing, landScore, lordOf, oneSideLeft, ranking, shareOut, shared, sourceOf, targets, teamRanking, turnsFor, warTurn } from './board.js';
 
 const HEAD_START = 1500; // настолько каждый следующий по сумме начинает делить землю позже
 const TIMES = { aim: 12_000, cell: 3500, share: 4000, fight: 5000, eachFight: 500 };
@@ -6,12 +6,14 @@ const RANDOM = (list) => list[Math.floor(Math.random() * list.length)];
 
 /** Партия «Захвата» внутри комнаты. Ход: выбор целей (на войне), мини-раунд по треку от каждого, раздел или бои. */
 export class Campaign {
-  /** seats: кто играет, music: чьи треки звучат. */
-  constructor(room, { seats, music, shuffle }, times = {}) {
+  /** seats: кто играет, music: чьи треки звучат, teams: {id: команда} или null. */
+  constructor(room, { seats, music, shuffle, teams = null }, times = {}) {
     this.room = room;
     this.times = { headStart: HEAD_START, ...TIMES, ...times };
+    let order = shuffle(seats);
+    if (teams) order = shuffle([...new Set(Object.values(teams))]).flatMap((n) => order.filter((id) => teams[id] === n)); // замки команды стоят рядом
     this.data = {
-      board: createBoard(shuffle(seats)),
+      board: createBoard(order, teams),
       stage: 'start', // start, aim, tracks, share, fight
       perTurn: music.length,
       lineup: Array.from({ length: turnsFor(seats.length) }, () => shuffle(music)).flat(), // хозяин каждого трека партии
@@ -158,7 +160,14 @@ export class Campaign {
   }
 
   places() {
-    const order = ranking(this.board, (id) => this.room.players.get(id)?.stats.points ?? 0);
+    const { board, room } = this;
+    const music = (id) => room.players.get(id)?.stats.points ?? 0;
+    if (board.teams) {
+      const teams = teamRanking(board, music);
+      const place = (id) => 1 + teams.slice(0, teams.findIndex((team) => team.includes(id))).flat().length;
+      return new Map([...room.players.keys()].map((id) => [id, this.plays(id) ? place(id) : board.ids.length + 1]));
+    }
+    const order = ranking(board, music);
     return new Map([...this.room.players.keys()].map((id) => [id, order.includes(id) ? order.indexOf(id) + 1 : this.board.ids.length + 1]));
   }
 

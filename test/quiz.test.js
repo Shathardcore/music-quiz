@@ -854,3 +854,33 @@ test('«Захват» продолжается после перезагруз�
     assert.ok(end.field.cells.every((c) => c.owner));
   }
 });
+
+test('«Захват» командами: раздача поровну, смена команды, общее место', async (t) => {
+  const { client } = await setup(t, fakeMusic, { fieldTimes: { headStart: 0, aim: 60, cell: 5, share: 20, fight: 5, eachFight: 0 } });
+  const all = [await client('anna', '', answerWith(0))];
+  for (const [i, name] of ['boris', 'clara', 'denis'].entries()) all.push(await client(name, all[0].last.code, answerWith(i)));
+  const [a, b] = all;
+  all.forEach((c, i) => c.send({ type: 'likes', tracks: tracks('ABCD'[i], 40) }));
+  a.send({ type: 'settings', mode: 'conquest', teams: 2 });
+  const lobby = await a.until((m) => m.settings.teams === 2 && m.players.every((p) => p.likes));
+  assert.deepEqual(lobby.players.map((p) => p.team), [0, 1, 0, 1]);
+  assert.deepEqual(lobby.players.map((p) => p.color), [0, 1, 0, 1]);
+
+  b.send({ type: 'team', id: a.last.me }); // чужую команду меняет только ведущий
+  b.send({ type: 'team', id: b.last.me });
+  assert.deepEqual((await a.until((m) => m.players[1].team === 0)).players.map((p) => p.team), [0, 0, 0, 1]);
+  a.send({ type: 'start' });
+  await a.until((m) => m.notice?.key === 'unevenTeams');
+  a.send({ type: 'team', id: a.last.players[2].id });
+  await a.until((m) => m.players[2].team === 1 && !m.notice);
+  a.send({ type: 'start' });
+  const end = await a.until((m) => m.phase === 'final');
+  const [p1, p2, p3, p4] = end.players;
+  assert.deepEqual([p1.place, p3.place].sort(), [1, 3]);
+  assert.ok(p1.place === p2.place && p3.place === p4.place && p1.score === p2.score);
+  a.send({ type: 'lobby' });
+  await a.until((m) => m.phase === 'lobby');
+  a.send({ type: 'settings', teams: 3 });
+  a.send({ type: 'start' });
+  assert.equal((await a.until((m) => m.notice)).notice.n, 5);
+});
