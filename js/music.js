@@ -85,7 +85,11 @@ const KNOWN = 1000; // у артистов с меньшим числом фан
 export function createMusic() {
   const similarCache = new Map(); // id артиста → [{id, title, artist}]
 
-  async function findOnDeezer({ title, artist, isrc }) {
+  async function findOnDeezer({ title, artist, isrc, deezer: id }) {
+    if (id) { // песня из списка гостя уже найдена раньше, отрывок по номеру всегда свежий
+      const known = await deezer(`/track/${id}`).catch(() => null);
+      if (known?.preview) return known;
+    }
     if (isrc) {
       const exact = await deezer(`/track/isrc:${isrc}`).catch(() => null);
       if (exact?.preview) return exact;
@@ -208,7 +212,7 @@ export function createMusic() {
         for (const [artist, title, turned] of [[x, y, false], [y, x, true]]) {
           const hits = data.filter((d) => sameArtist(d.artist.name, artist) && sameTitle(d.title, title));
           const hit = hits.find((d) => d.preview) ?? hits[0];
-          if (hit) return { turned, title: cleanTitle(hit.title), artist: hit.artist.name, artists: /[,;&]/.test(artist) && norm(artist) !== norm(hit.artist.name) ? artist.replace(/\s*[;&]\s*/g, ', ') : hit.artist.name };
+          if (hit) return { turned, deezer: hit.id, title: cleanTitle(hit.title), artist: hit.artist.name, artists: /[,;&]/.test(artist) && norm(artist) !== norm(hit.artist.name) ? artist.replace(/\s*[;&]\s*/g, ', ') : hit.artist.name };
         }
       }
     }

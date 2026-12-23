@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LANGS, setLang, t as tr, texts } from '../js/i18n.js';
 import { cleanTitle, trackKey } from '../js/music.js';
+import { newCode, open, pack, readCode, showCode } from '../js/profile.js';
 import { CAT_COUNT } from '../js/cats.js';
 import { checkSongs, parseSongs, playable, readText } from '../js/songlist.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
@@ -990,4 +991,15 @@ test('песни из списка гостя считаются его лайк
   assert.deepEqual([gleb.likes, gleb.fan], [3, 1]);
   const origin = (title) => a.all.find((m) => m.phase === 'reveal' && m.round.answer.title === title).round.origin;
   assert.deepEqual([origin('Hit').fans, origin('Own').names, origin('Both').names], [['gleb'], ['gleb'], ['gleb']]);
+});
+
+test('профиль гостя: код и содержимое туда и обратно', () => {
+  const code = newCode();
+  assert.equal(readCode(` ${showCode(code).toLowerCase()} `), code);
+  assert.deepEqual(['', 'ABC', 'ABCDEFGHI0', null].map(readCode), [null, null, null, null]);
+  const track = { title: 'Кукушка', artist: 'Кино', artists: 'Кино', deezer: 5 };
+  const visitor = { artists: [{ id: 1, name: 'Muse', picture: 'https://cdn-images.dzcdn.net/a.jpg' }], tracks: [{ title: 'Uprising', artist: 'Muse', artists: 'Muse, X' }], list: { total: 3, wait: parseSongs('A - B'), songs: [track], votes: [4, 0] } };
+  assert.deepEqual(open(JSON.parse(JSON.stringify(pack({ name: 'Я', cat: 2, visitor })))), { name: 'Я', cat: 2, visitor });
+  for (const bad of [null, {}, [], { artists: 5, songs: { found: [[1, 2], 'x', null], wait: [[['a']], 7] } }]) assert.equal(open(bad), null);
+  assert.equal(open({ artists: [{ id: 1, name: 'a', picture: 'https://evil.com/dzcdn.net/' }] }).visitor.artists[0].picture, null);
 });

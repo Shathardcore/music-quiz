@@ -7,6 +7,7 @@ import { WORD, letterG, mark, wordmark } from './logo.js';
 import { createMusic } from './music.js';
 import { guest, host, isUsable, solo } from './net.js';
 import { reverseClip } from './reverse.js';
+import { ProfileError, forgetProfile, loadProfile, newCode, open as openData, pack, readCode, saveProfile, showCode } from './profile.js';
 import { claim, dropSeat, freeSeat, loadGame, saveSeat, tabSeat } from './save.js';
 import { boardOf, createRecords, tableOf, TABLES, withBonus, withOldTyped } from './records.js';
 import { prepareSearch, searchTracks } from './search.js';
@@ -431,6 +432,7 @@ function follow(list) {
     for (const node of app.querySelectorAll('[data-songs]')) node.textContent = songsText(list);
     if (visitor?.list !== list) return; // список ещё не выбран кнопкой «Готово»
     if (list.wait.length % 20 === 0) store.set('guest', visitor);
+    if (!list.wait.length) keepProfile();
     shareSongs();
   } });
 }
@@ -447,6 +449,118 @@ function shareSongs() {
     shared = playable(list).length;
     introduce();
   }, 1000);
+}
+
+// ---------- профиль гостя ----------
+
+// profile в хранилище: {code, at: время последней копии на сервере, dirty: есть неотправленные изменения}
+let keeping;
+/** Отправляет музыку, имя и котёнка в профиль, если он есть. Частые изменения уходят одним запросом. */
+function keepProfile() {
+  const profile = store.get('profile');
+  if (!profile || !visitor) return;
+  store.set('profile', { ...profile, dirty: true });
+  clearTimeout(keeping);
+  keeping = setTimeout(() => sendProfile().catch((e) => console.warn(e)), 2000); // не ушло сейчас, уйдёт при следующем запуске
+}
+async function sendProfile(code = store.get('profile').code) {
+  const { at } = await saveProfile(code, pack({ name: store.get('name') ?? '', cat: myCat(), visitor }));
+  store.set('profile', { code, at });
+}
+function applyProfile(code, { data, at }) {
+  const saved = openData(data);
+  if (!saved) throw new ProfileError(404);
+  visitor = saved.visitor;
+  store.set('guest', visitor);
+  if (saved.name) store.set('name', saved.name);
+  if (saved.cat !== null) store.set('cat', saved.cat);
+  store.set('profile', { code, at });
+}
+/** При запуске берём из профиля то, что изменилось на другом устройстве. */
+async function syncProfile() {
+  const profile = store.get('profile');
+  if (!profile || member()) return;
+  try {
+    const fresh = await loadProfile(profile.code);
+    if (store.get('profile')?.code !== profile.code || member()) return;
+    if (store.get('profile').dirty) await sendProfile();
+    else if (fresh.at > profile.at && !link) {
+      applyProfile(profile.code, fresh);
+      if (redraw === home) {
+        app.querySelector('[autocomplete=nickname]').value = store.get('name') ?? '';
+        home();
+      }
+    }
+  } catch (e) {
+    if (e.status === 404) store.set('profile', null); // удалён на другом устройстве, музыка здесь остаётся
+    else console.warn(e);
+  }
+}
+
+function profileDialog() {
+  const profile = store.get('profile');
+  const wrong = el('p.wrong', { role: 'alert', hidden: true }); // всплывающее сообщение осталось бы под окном
+  const failed = (e) => {
+    wrong.textContent = t(e instanceof ProfileError && { 404: 'noProfile', 429: 'tooOften' }[e.status] || 'profileFailed');
+    wrong.hidden = false;
+  };
+  /** Кнопка не нажимается второй раз, пока сервер отвечает. */
+  const action = (kind, text, work) => {
+    const b = el(`button.btn${kind}`, { type: 'button', onclick: async () => {
+      b.disabled = true;
+      wrong.hidden = true;
+      await work(b).catch(failed);
+      b.disabled = false;
+    } }, text);
+    return b;
+  };
+  const again = () => {
+    box.close();
+    home();
+  };
+  const input = el('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 14, placeholder: 'ABCDE-FGH23', onkeydown: (e) => e.key === 'Enter' && enterKey.click() });
+  const enterKey = action('.light', t('join'), async () => {
+    const code = readCode(input.value);
+    if (!code) throw new ProfileError(404);
+    applyProfile(code, await loadProfile(code));
+    again();
+  });
+  const copy = profile && action('', t('copyCode'), async () => {
+    await navigator.clipboard.writeText(showCode(profile.code)).then(() => (copy.textContent = t('codeCopied')), () => prompt(t('copyCode'), showCode(profile.code)));
+  });
+  const body = profile ? [
+    el('p', t('profileCode')),
+    el('p.big.code', showCode(profile.code)),
+    copy,
+    el('div.row',
+      action('.quiet.small', t('logout'), async () => {
+        store.set('profile', null);
+        again();
+      }),
+      action('.quiet.small', t('deleteProfile'), async (b) => {
+        if (!b.dataset.sure) {
+          b.dataset.sure = '1';
+          b.textContent = t('reallyDelete');
+          return;
+        }
+        clearTimeout(keeping);
+        await forgetProfile(profile.code);
+        store.set('profile', null);
+        again();
+      }))] : [
+    visitor && el('p', t('profileOffer')),
+    visitor && action('', t('createProfile'), async () => {
+      await sendProfile(newCode());
+      again();
+      profileDialog();
+    }),
+    el('label.field', t('haveCode'), input),
+    visitor && el('p.toprule', t('profileReplaces')),
+    enterKey];
+  const box = el('dialog.panel.profile', { 'aria-labelledby': 'profiletitle', onclose: () => box.remove() },
+    el('div.tophead', el('h2', { id: 'profiletitle' }, t('profile')), el('button.btn.small.quiet', { type: 'button', onclick: () => box.close() }, t('close'))), body.filter(Boolean), wrong);
+  document.body.append(box);
+  box.showModal();
 }
 
 /** Раньше у треков сохранялся только первый исполнитель. Такой список один раз собираем заново. */
@@ -496,7 +610,10 @@ async function comeBack(old) {
 
 /** connect: host, guest или solo из net.js. */
 function enter(connect, name, code = '', past = {}) {
-  if (name) store.set('name', name);
+  if (name && name !== store.get('name')) {
+    store.set('name', name);
+    keepProfile();
+  }
   unlockAudio();
   redraw = () => intro([el('p.big', t(connect === guest ? 'entering' : 'creating')), el('button.btn.quiet', { type: 'button', onclick: () => leave() }, t('back'))]);
   redraw();
@@ -636,7 +753,7 @@ function intro(content, music) {
       el('div.still', { 'aria-hidden': 'true' }, el('div.pile', secretDisc(), cassette())),
       music && el('div.shelf', { 'data-page': 'music' }, music))));
   showPage();
-  fit('home');
+  fit(music ? 'home' : 'entry'); // высокая форма гостя не должна уменьшать главную
 }
 
 function startLogin() {
@@ -675,7 +792,8 @@ function loginScreen(error) {
     error && el('p.notice', { role: 'alert' }, error),
     el('button.btn', { type: 'button', onclick: startLogin }, t('spotifyLogin')),
     GOOGLE_CLIENT_ID && el('button.btn', { type: 'button', onclick: youtubeConsent }, t('youtubeLogin')),
-    el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest')), installHint()));
+    el('button.btn.light', { type: 'button', onclick: () => guestScreen() }, t('playAsGuest')),
+    el('button.btn.quiet', { type: 'button', onclick: profileDialog }, t('byCode')), installHint()));
 }
 
 /** Поиск и выбор до пяти артистов. changed(список) зовётся после каждого выбора. */
@@ -821,6 +939,7 @@ function guestScreen(draft = guestDraft()) {
     }
     visitor = { artists, tracks: lists.flat(), ...(list && { list }) };
     store.set('guest', visitor);
+    keepProfile();
     home();
   }
   draw();
@@ -862,6 +981,7 @@ function meButton() {
 function catPicker(open) {
   return el('div.cats', { hidden: !open, role: 'group', 'aria-label': t('pickCat') }, Array.from({ length: CAT_COUNT }, (_, i) => el('button', { type: 'button', 'aria-label': t('kitten', { n: i + 1 }), 'aria-pressed': String(myCat() === i), onclick: (e) => {
     store.set('cat', i);
+    keepProfile();
     for (const b of app.querySelectorAll('.cats button')) b.setAttribute('aria-pressed', String(b === e.currentTarget));
     app.querySelector('[data-me] .ava').replaceWith(avatar({ name: '', color: 0, avatar: i }));
   } }, avatar({ name: '', color: i % 8, avatar: i }))));
@@ -1012,8 +1132,9 @@ function home() {
     seat && el('button.btn.back', { type: 'button', onclick: () => comeBack(seat) }, t(seat.role === 'solo' ? 'backToGame' : 'backToRoom', seat)),
     el('form.form', el('div.whoami', meButton(), el('label.field', t('yourName'), name)), catPicker(Boolean(newcomer)), invited ? [joinRow, el('div.row.pair', create, alone)] : [el('div.row.pair', create, alone), joinRow], topButton())], [
     el('div.musicbox',
-      visitor?.artists.length > 0 && service('artists', t('favouriteArtists'), visitor.artists.map((a) => a.name).join(', '), key(t('edit'), () => guestScreen())),
-      visitor?.list && service('artists', t('mySongs'), el('span', { 'data-songs': '' }, songsText(visitor.list)), key(t('edit'), () => guestScreen({ ...guestDraft(), tab: 'songs' }))),
+      visitor && service('artists', t('myMusic'), [visitor.artists.length > 0 && el('span.line', visitor.artists.map((a) => a.name).join(', ')), visitor.list && el('span.line', { 'data-songs': '' }, songsText(visitor.list))],
+        key(t('edit'), () => guestScreen({ ...guestDraft(), tab: visitor.list ? 'songs' : 'artists' }))),
+      visitor && service('artists', t('profile'), t(store.get('profile') ? 'profileOn' : 'profileOff'), key(t(store.get('profile') ? 'showCode' : 'save'), profileDialog)),
       likes ? service('spotify', 'Spotify', amount(likes, ...Object.values(extra ?? {})), [key(t('refresh'), startLogin), key(t('logout'), leaveSpotify)],
         !extra && key(t('moreMusic'), startLogin), sourceSwitches('spotify'))
         : service('spotify', 'Spotify', null, key(t('connect'), startLogin)),
@@ -2126,6 +2247,7 @@ async function boot() {
     else home();
     await refreshPhoto(); // по очереди, чтобы не обновлять ключ Spotify дважды сразу
     addArtists();
+    syncProfile();
   }
 }
 

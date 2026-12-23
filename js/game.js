@@ -62,7 +62,7 @@ export function sanitizeLikes(raw) {
       // saved: трек из альбома, плейлиста или истории. Если он есть и в лайках, это лайк.
       const saved = item.saved === true && (!seen.has(key) || seen.get(key).saved === true);
       const fan = item.fan === true && (!seen.has(key) || seen.get(key).fan === true); // популярный трек любимого артиста гостя
-      seen.set(key, { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id, ...(saved && { saved }), ...(fan && { fan }) });
+      seen.set(key, { title: cleanTitle(t.title), artist: t.artist, artists: text(item.artists, 300) || null, isrc, id, ...(saved && { saved }), ...(fan && { fan }), ...(Number.isSafeInteger(item.deezer) && item.deezer > 0 && { deezer: item.deezer }) });
     }
   }
   return seen;
