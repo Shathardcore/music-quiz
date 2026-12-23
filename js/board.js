@@ -179,35 +179,47 @@ function groupOf(b, key) {
   return [...group];
 }
 
+/** Поле до боёв: чьи были клетки и замки и у каких была связь с замком. */
+const snapshot = (b) => ({ cells: Object.fromEntries(Object.entries(b.cells).map(([k, c]) => [k, { ...c }])), linked: supplied(b) });
+
+/** Есть ли у группы связь с замком, если вернуть захваченное: undo решает, чей захват отменить. */
+function linkedWithout(b, before, group, undo) {
+  const cells = Object.fromEntries(Object.entries(b.cells).map(([k, c]) => [k, c.owner !== before.cells[k].owner && undo(c.owner) ? before.cells[k] : c]));
+  const safe = supplied({ ...b, cells });
+  return group.some((k) => safe.has(k));
+}
+
 /**
- * Земли, которые потеряли связь с замком в этом ходу. before: клетка → хозяин, для связанных до боёв, taken: захваченные клетки.
- * Группу получает тот, кто её отрезал, а если таких несколько, тот, у кого с ней больше общих границ.
+ * Земли, которые потеряли связь с замком в этом ходу. Группу получает тот, кто её отрезал: без его захватов связь бы осталась.
+ * Если путь перекрыли дважды, отрезавший тот, чьих захватов хватило бы и одних. Общие границы решают, только когда таких несколько.
  */
-function findCuts(b, before, taken) {
+function findCuts(b, before) {
   const safe = supplied(b);
   const cuts = [];
   const seen = new Set();
+  const takers = [...new Set(keysOf(b, (c, k) => c.owner !== before.cells[k].owner).map((k) => b.cells[k].owner))];
   for (const start of keysOf(b, (c, k) => c.owner && !safe.has(k))) {
     if (seen.has(start)) continue;
     const keys = groupOf(b, start);
     for (const k of keys) seen.add(k);
-    if (!keys.some((k) => before.get(k) === b.cells[k].owner)) continue; // связи не было и раньше
-    const borders = {};
-    for (const k of keys) for (const n of near(k)) if (taken.includes(n) && safe.has(n) && !keys.includes(n)) (borders[b.cells[n].owner] ??= []).push(n);
-    const [best] = Object.entries(borders).sort((x, y) => y[1].length - x[1].length);
-    if (best) cuts.push({ by: best[0], owner: b.cells[start].owner, from: best[1][0], keys });
+    if (!keys.some((k) => before.linked.has(k) && before.cells[k].owner === b.cells[k].owner)) continue; // связи не было и раньше
+    const rivals = takers.filter((id) => !allies(b, id, b.cells[start].owner));
+    const needed = rivals.filter((id) => linkedWithout(b, before, keys, (who) => who === id));
+    const enough = needed.length ? needed : rivals.filter((id) => !linkedWithout(b, before, keys, (who) => who !== id));
+    const taken = (id) => (k) => b.cells[k]?.owner === id && before.cells[k].owner !== id;
+    const borders = (id) => keys.flatMap((k) => near(k).filter(taken(id)));
+    const [by] = (enough.length ? enough : rivals).sort((x, y) => borders(y).length - borders(x).length);
+    if (by) cuts.push({ by, owner: b.cells[start].owner, from: borders(by)[0] ?? Object.keys(b.cells).find(taken(by)), keys }); // from: откуда расходится новый цвет
   }
   return cuts;
 }
-const linked = (b) => new Map([...supplied(b)].map((k) => [k, b.cells[k].owner]));
 
 /** Что отрежет игрок, если захватит эту клетку. */
 export function slice(b, id, key) {
   const { towers, owner } = b.cells[key];
   if (towers) return [];
-  const before = linked(b);
   const after = { ...b, cells: { ...b.cells, [key]: { ...b.cells[key], owner: lordOf(b, id) } } };
-  return findCuts(after, before, [key]).filter((c) => allies(b, c.owner, owner)).flatMap((c) => c.keys);
+  return findCuts(after, snapshot(b)).filter((c) => allies(b, c.owner, owner)).flatMap((c) => c.keys);
 }
 
 /** Бои хода: у кого верных ответов больше, тот и победил. won: null, пока поровну. */
@@ -231,7 +243,7 @@ export function fight(b, list) {
     b.gains.push({ kind: 'goal', id, to: homeOf(id), n: VALUE.goal });
   };
   const repaired = [];
-  const before = linked(b);
+  const before = snapshot(b);
   for (const f of fights) {
     const cell = b.cells[f.to];
     if (!f.won) {
@@ -256,7 +268,7 @@ export function fight(b, list) {
     b.lords[f.owner] = b.ids.find((id) => id !== f.owner && !b.lords[id] && allies(b, id, f.owner)) ?? lord;
     b.fallen.push(f.owner);
   }
-  b.cuts = findCuts(b, before, fights.filter((f) => f.won && (!f.castle || f.fell)).map((f) => f.to));
+  b.cuts = findCuts(b, before);
   for (const { by, keys } of b.cuts) for (const k of keys) b.cells[k].owner = by;
   // Мастерская чинит башню того, кто её взял, если замок устоял.
   for (const id of repaired) {
