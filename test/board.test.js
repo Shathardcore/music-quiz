@@ -91,8 +91,7 @@ test('после третьей башни земли переходят поб�
   aim(b, 'b', key);
   war(b, { b: 300, c: 10 });
   assert.equal(b.cells[key].owner, 'a', 'помощник добывает землю победителю');
-  const places = ranking(b, () => 0);
-  assert.equal(places.indexOf('b'), places.indexOf('a') + 1);
+  assert.equal(ranking(b, (id) => (id === 'b' ? 9 : 0)).at(-1), 'b', 'помощник ниже всех, у кого замок цел');
 
   // Замок победителя тоже может пасть, тогда вся сторона переходит к новому хозяину.
   const home = castleOf(b, 'a');
@@ -100,6 +99,7 @@ test('после третьей башни земли переходят поб�
   b.aims = { c: home };
   war(b, { c: 300, a: 1 });
   assert.equal(lordOf(b, 'b'), 'c');
+  assert.deepEqual(ranking(b, () => 0), ['c', 'a', 'b'], 'из павших выше продержавшийся дольше');
   assert.ok(oneSideLeft(b));
 });
 
