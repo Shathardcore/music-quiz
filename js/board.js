@@ -301,10 +301,10 @@ export function landScore(b, id) {
   return b.teams ? Math.round(sum / teamSize(b, lordOf(b, id))) : sum;
 }
 
-/** Места: сначала хозяева по очкам, сразу за каждым его помощники, последний взятый выше. */
+/** Места: сначала те, у кого цел замок, по очкам, потом помощники, последний взятый выше. */
 export function ranking(b, music) {
   const lords = b.ids.filter((id) => lordOf(b, id) === id).sort((x, y) => landScore(b, y) - landScore(b, x) || music(y) - music(x));
-  return lords.flatMap((lord) => [lord, ...b.fallen.filter((id) => lordOf(b, id) === lord).reverse()]);
+  return [...lords, ...b.fallen.filter((id) => !lords.includes(id)).reverse()];
 }
 
 /** Команды по местам: сначала по очкам, а павшая целиком идёт сразу за той, которой помогает. */
