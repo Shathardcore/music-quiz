@@ -82,7 +82,7 @@ button:disabled { cursor: default; }
 /* Клавиша на кнопке «Дальше», только там, где есть мышь */
 .btn:has(kbd) { position: relative; }
 /* Значок пробела: скобка, лежащая на спине */
-.btn kbd { display: none; position: absolute; right: 12px; top: 10px; width: 22px; height: 8px; border: solid; border-width: 0 2px 2px; border-radius: 0 0 2px 2px; opacity: .28; }
+.btn kbd { display: none; position: absolute; right: 14px; bottom: 11px; width: 22px; height: 8px; border: solid; border-width: 0 2px 2px; border-radius: 0 0 2px 2px; opacity: .75; }
 @media (hover: hover) and (pointer: fine) { .btn kbd { display: block; } }
 .btn.small { --depth: 4px; min-height: 40px; padding: 6px 14px; margin-bottom: 4px; border-radius: 9px; font-size: .95rem; }
 .btn.light { --face: var(--paper); --side: #8b8152; }

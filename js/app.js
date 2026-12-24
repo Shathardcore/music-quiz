@@ -2192,6 +2192,7 @@ function typingBox() {
 }
 
 const nextRound = () => send({ type: 'next', n: state.n });
+const NO_SPACE_SIGN = 'yule4ka'; // этому игроку значок пробела на «Дальше» мешает
 let shownAt = 0; // когда открылся ответ
 
 function round(fresh) {
@@ -2211,7 +2212,7 @@ function round(fresh) {
           el('button.btn', { type: 'button', 'data-sound': '', hidden: true, onclick: playAudio }, t('soundOn'))),
         r.versus && versus(r.versus),
         state.field?.extra && isWatching(self()) ? duels(tied()) : playing && r.typed && r.mine === null && !isWatching(self()) ? typingBox() : el(r.kind === 'voice' ? 'div.answers.photos' : r.options.length > 4 ? 'div.answers.many' : 'div.answers', r.options.map(answerButton)),
-        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), el('kbd', { 'aria-hidden': 'true' })),
+        state.solo && !(playing && r.typed) && el(playing ? 'button.btn.later' : 'button.btn', { type: 'button', disabled: playing, 'aria-keyshortcuts': 'Space Enter', onclick: nextRound }, t((state.duel ? self().hearts : state.n < state.settings.rounds) ? 'next' : 'toResults'), self().name.toLowerCase() !== NO_SPACE_SIGN && el('kbd', { 'aria-hidden': 'true' })),
       ]);
     if (playing) {
       const end = performance.now() + r.leftMs;
