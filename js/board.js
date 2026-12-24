@@ -293,8 +293,9 @@ export const ampsOf = (b, id) => Math.min(MAX_AMPS, keysOf(b, (c) => c.point ===
 
 const worth = (c) => (c.castle ? VALUE.castle : VALUE.land);
 
-/** Очки земли, пластинки и заданий, общие у всей стороны: у хозяина с помощниками или у команды. У команды это среднее на игрока. */
+/** Очки земли, пластинки и заданий. Всё, что добыли помощники, идёт хозяину, а у них самих 0: они проиграли. У команды это среднее на игрока. */
 export function landScore(b, id) {
+  if (!b.teams && lordOf(b, id) !== id) return 0;
   const land = Object.values(b.cells).reduce((n, c) => n + (c.owner && allies(b, c.owner, id) ? worth(c) : 0), 0);
   const sum = land + b.ids.reduce((n, other) => n + (allies(b, other, id) ? b.bonus[other] : 0), 0);
   return b.teams ? Math.round(sum / teamSize(b, lordOf(b, id))) : sum;

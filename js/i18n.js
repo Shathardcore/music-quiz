@@ -226,6 +226,7 @@ const TEXT = {
   sharing: ['Раздел поля', 'Поділ поля', 'Sharing the field'],
   war: ['Война', 'Війна', 'War'],
   nSum: ['верных: {n}', 'правильних: {n}', '{n} right'],
+  castleLost: ['замок взят', 'замок узято', 'castle taken'],
   helps: ['помогает: {name}', 'допомагає: {name}', 'helping {name}'],
   castleOf: ['Замок, {name}', 'Замок, {name}', 'Castle, {name}'],
   landOf: ['Клетка, {name}', 'Клітинка, {name}', 'Tile, {name}'],
