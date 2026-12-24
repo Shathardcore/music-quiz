@@ -265,7 +265,8 @@ button.face::after { content: ''; position: absolute; right: -3px; bottom: -3px;
 .dial::after { content: ''; position: absolute; left: 50%; top: 2px; width: 4px; height: 13px; margin-left: -2px; border-radius: 2px; background: #c9472c; }
 
 /* Вопрос перед выходом */
-dialog { border: 0; margin: auto; width: min(400px, calc(100% - 36px)); }
+dialog { border: 0; margin: auto; width: min(400px, calc(100% - 36px)); overflow: hidden auto; }
+:is(.top10, .picker) { overflow: visible; } /* прокручивается список внутри */
 .profile[open] { display: grid; gap: 14px; }
 .profile .row { gap: 10px; }
 .profile .wrong { font-weight: 700; color: var(--wine); }

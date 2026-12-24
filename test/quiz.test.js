@@ -6,7 +6,7 @@ import { newCode, open, pack, readCode, showCode } from '../js/profile.js';
 import { CAT_COUNT } from '../js/cats.js';
 import { checkSongs, parseSongs, playable, readText } from '../js/songlist.js';
 import { Room, sanitizeArtists, sanitizeAvatar, sanitizeLikes } from '../js/game.js';
-import { boardOf, boardsOf, createRecords, tableOf, unsent, withOldTyped } from '../js/records.js';
+import { boardOf, boardsOf, createRecords, onePerPerson, tableOf, unsent, withOldTyped } from '../js/records.js';
 import { prepareSearch, searchTracks } from '../js/search.js';
 import { backwards, toWav } from '../js/reverse.js';
 import { toTracks } from '../js/spotify.js';
@@ -1113,4 +1113,13 @@ test('«Выше или ниже»: ответ не чередуется сам 
   const heard = [];
   for (let i = 0; i < 30; i++) heard.push((await room.prepare()).answer.key);
   assert.ok(heard.every((key, i) => !heard.slice(Math.max(0, i - 3), i).includes(key)));
+});
+
+test('таблица: одно фото Spotify это один человек, одинаковые ники остаются разными', () => {
+  const row = (place, name, photo, score, me = false) => ({ place, name, photo, score, me });
+  const merged = onePerPerson({ total: 60, me: { place: 3, score: 451, photo: 'a' }, rows: [row(1, 'jez', 'a', 523), row(2, 'jez', null, 500), row(3, 'jez', 'a', 451, true), row(4, 'jez', null, 90)] });
+  assert.deepEqual(merged.rows, [row(1, 'jez', 'a', 523, true), row(2, 'jez', null, 500), row(3, 'jez', null, 90)]);
+  assert.equal(merged.me.score, 523);
+  assert.equal(merged.total, 59);
+  assert.equal(onePerPerson({ total: 60, me: { place: 55, photo: null }, rows: [row(1, 'jez', 'a', 9), row(2, 'jez', 'a', 8)] }).me.place, 54);
 });
