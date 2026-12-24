@@ -1483,33 +1483,45 @@ function teamButton(p) {
 // Рекорды одиночной игры. Какие партии идут в зачёт, решает tableOf в records.js.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
 const recordKey = (mode) => boardOf({ mode: isHigher(mode) ? 'higher' : mode, typed: isTyped(mode), rounds: isDuel(mode) ? 'endless' : state.settings.rounds, seconds: state.settings.seconds });
-/** Табличка с лампой: идёт ли партия в зачёт и попадёт ли результат в общую таблицу. */
+/** Чего не хватает партии для рекорда: подпись и настройки, которые это исправят. */
+function missing() {
+  const { mode, duel } = state.settings;
+  const long = duel || isHigher(); // раундов без счёта
+  const usual = long ? { seconds: 20 } : { rounds: 10, seconds: 20 };
+  if (isOther()) return mode === 'popular' ? ['needTwo', { among: 2, ...usual }] : ['needReverse', { twist: 'reverse', ...usual }];
+  return [long ? 'needSeconds' : 'needRounds', usual];
+}
+
+/**
+ * Рычаг общей таблицы. Включён, когда игрок участвует и партия идёт в зачёт. Неподходящие настройки сами его выключают,
+ * но прежние рекорды остаются в таблице: убирает их только сам игрок. Включение делает настройки зачётными.
+ */
 function drawGauge() {
   const gauge = app.querySelector('[data-gauge]');
   if (!gauge) return; // уже другой экран
   const joined = online.joined();
   const table = tableNow();
   if (table && joined) online.seen();
-  const need = isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'needRounds';
   const change = () => {
     const joined = online.joined();
+    if (!tableNow()) {
+      send({ type: 'settings', ...missing()[1] });
+      if (joined) return;
+    }
     (joined ? online.forget() : online.join(myCard())).catch((e) => {
       console.warn(e);
       if (joined) toast(t('leaveLater'));
     }).finally(drawGauge);
     drawGauge();
   };
-  const words = (title, about) => el('span', el('b', t(title)), el('small', t(about)));
-  gauge.classList.toggle('lit', Boolean(table && joined));
-  const old = gauge.querySelector('[data-share]');
-  if (table && old) { // рычаг остаётся тем же, чтобы его движение было видно
-    old.setAttribute('aria-checked', joined);
-    old.querySelector('small').textContent = t(joined ? 'seenByAll' : 'seenByYou');
-    return;
+  const on = Boolean(table && joined);
+  gauge.classList.toggle('lit', on);
+  if (!gauge.firstChild) { // дальше рычаг остаётся тем же, чтобы его движение было видно
+    gauge.append(el('button', { type: 'button', role: 'switch', 'data-share': '', onclick: change }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('shared')), el('small')), lever()));
   }
-  gauge.replaceChildren(...(table
-    ? [el('button', { type: 'button', role: 'switch', 'aria-checked': String(joined), 'data-share': '', onclick: change }, el('i', { 'aria-hidden': 'true' }), words('shared', joined ? 'seenByAll' : 'seenByYou'), lever())]
-    : [el('i', { 'aria-hidden': 'true' }), words('notCounted', need)]));
+  const button = gauge.firstChild;
+  button.setAttribute('aria-checked', on);
+  button.querySelector('small').textContent = t(!table ? missing()[0] : joined ? 'seenByAll' : 'seenByYou');
 }
 
 /** Счёт для рекорда: «По памяти» труднее, поэтому ×1,2. */
