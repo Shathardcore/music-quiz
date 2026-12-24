@@ -279,8 +279,6 @@ dialog .btn { flex: 1 1 130px; }
 .top10 .btn { flex: none; }
 .top10 .seg button { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 4px 8px; font: 700 .92rem/1.05 'PT Sans', sans-serif; }
 .top10 .seg .blank:not([aria-pressed=true]) { color: #1a241499; }
-.topkeys { display: grid; gap: 8px; }
-.topkeys .seg:first-child { display: grid; grid-template-columns: repeat(4, auto); row-gap: 6px; }
 .picker { width: min(460px, calc(100% - 24px)); }
 .picker[open] { display: flex; flex-direction: column; gap: 14px; height: min(560px, calc((var(--screen) - 24px) / var(--fit))); }
 .picker .found { flex: 0 1 auto; min-height: 0; align-content: start; overflow-y: auto; scrollbar-width: thin; color: var(--cream); }
@@ -297,6 +295,7 @@ dialog .btn { flex: 1 1 130px; }
 .top10 .mine { background: #a5cb5a80; }
 .top10 .place { min-width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
 .top10 .seg { display: flex; flex-wrap: wrap; row-gap: 6px; }
+@media (min-width: 600px) and (min-height: 501px) { .top10 { width: 560px; } .top10 .seg { display: grid; grid-template-columns: repeat(5, auto); } .top10 .seg button { padding-inline: 6px; } }
 .toprule { color: var(--ink-soft); font-size: .95rem; }
 .people .typedmark { flex: none; opacity: 1; font-size: .8rem; padding: 2px 8px; border-radius: 6px; background: var(--wine); color: var(--cream); font-weight: 700; }
 .people .who .typedmark { justify-self: start; width: fit-content; margin-top: 2px; }
@@ -308,11 +307,9 @@ dialog .btn { flex: 1 1 130px; }
 @media (max-width: 420px) {
   .top10 .seg button { padding-inline: 2px; font-size: .8rem; }
 }
-@media (max-width: 420px) { .topkeys .seg:first-child { grid-template-columns: repeat(3, auto); } }
 @media (max-height: 500px) {
   .top10 { width: min(780px, calc(100% - 24px)); }
   .top10[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; }
-  .topkeys .seg button { padding-inline: 3px; font-size: .84rem; }
   .topfoot { align-self: end; grid-row: 3; }
   .toplist { grid-area: 1 / 2 / 3; }
   .top10 .own { grid-area: 3 / 2; align-self: end; }

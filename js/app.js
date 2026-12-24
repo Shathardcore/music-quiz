@@ -1556,7 +1556,7 @@ const syncRecords = () => online.sync(myCard());
 const modeOf = (board) => board.split(/[-:]/)[0];
 const topButton = () => el('button.btn.quiet.small', { type: 'button', 'data-top': '', onclick: topDialog }, t('topTable'));
 
-/** Одна таблица на режим, «Без конца» общая. Пустых клавиш нет, «По памяти» отмечено у результата. */
+/** Одна таблица на режим, «Без конца» общая. Клавиши всех таблиц видны всегда, пустые бледнее. «По памяти» отмечено у результата. */
 function topDialog() {
   let table = (state ? tableNow() : tableOf(store.get('lastBoard') ?? '')) ?? 'liked';
   let looking = true; // пока игрок сам не выбрал, пустую таблицу меняем на самую заполненную
@@ -1579,9 +1579,9 @@ function topDialog() {
       el('span.who', el('span.nick', { title: r.name }, r.name), about && el('small', about), isTypedBoard(r.board) && typedMark()), el('b.points', String(r.score)));
   };
 
-  /** filled: таблицы, где уже есть результаты. */
+  /** filled: таблицы, где уже есть результаты, пока не загрузились, неизвестно. */
   function drawKeys(filled) {
-    keys.replaceChildren(...TABLES.filter((id) => id === table || filled.has(id)).map((id) => el('button', { type: 'button', 'data-top-id': id, 'aria-pressed': String(id === table), onclick: () => {
+    keys.replaceChildren(...TABLES.map((id) => el(!filled || filled.has(id) ? 'button' : 'button.blank', { type: 'button', 'data-top-id': id, 'aria-pressed': String(id === table), onclick: () => {
       looking = false;
       table = id;
       drawKeys(filled);
@@ -1637,6 +1637,7 @@ function topDialog() {
         : el('button.btn.small', { type: 'button', onclick: () => load(() => online.join(myCard())) }, t('joinTop')),
       canShowPhoto() && faces()));
   }
+  drawKeys();
   drawFoot();
   document.body.append(box);
   box.showModal();
