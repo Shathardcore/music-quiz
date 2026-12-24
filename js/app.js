@@ -1359,11 +1359,15 @@ const isSeries = (mode) => Boolean(state.solo) && isHigher(mode); // до пер
 const isDuel = (mode = state.settings.mode) => isSeries(mode) || Boolean(state.settings.duel && !NO_DUEL.includes(mode));
 const modeName = () => [t(isHigher() ? 'higher' : state.settings.mode), isTyped() && t('typed').toLowerCase(), state.duel && !isSeries() && t(duelName()).toLowerCase()].filter(Boolean).join(', ');
 
+function lever() {
+  const box = el('span.lever', { 'aria-hidden': 'true' });
+  box.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
+  return box;
+}
+
 /** Рубильник typed или duel: рычаг опущен на контакт, значит включено. */
 function powerSwitch(name, label = name, about = `${label}About`) {
-  const lever = el('span.lever', { 'aria-hidden': 'true' });
-  lever.innerHTML = '<svg viewBox="0 0 104 60"><rect class="base" x="1" y="37" width="102" height="22" rx="5"/><circle class="lamp" cx="52" cy="50" r="4"/><path class="brass" d="M12 48V30h10v18zM76 48V31h3v9h6v-9h3v17z"/><g class="blade"><path class="brass" d="M15 31h68v6H15z"/><rect class="grip" x="78" y="27" width="24" height="14" rx="6"/></g><circle class="pivot" cx="17" cy="34" r="3.500"/></svg>';
-  return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(label)), t(about)), lever);
+  return el('button.switch', { type: 'button', role: 'switch', 'data-switch': name, onclick: () => send({ type: 'settings', [name]: !state.settings[name] }) }, el('span', el('b', t(label)), t(about)), lever());
 }
 
 /** Пояснение к режиму, а у «Артистов» сразу видно, кого выбрали. */
@@ -1488,15 +1492,24 @@ function drawGauge() {
   if (table && joined) online.seen();
   const need = isOther() ? (state.settings.mode === 'popular' ? 'needTwo' : 'needReverse') : state.settings.duel || isHigher() ? 'needSeconds' : 'needRounds';
   const change = () => {
+    const joined = online.joined();
     (joined ? online.forget() : online.join(myCard())).catch((e) => {
       console.warn(e);
       if (joined) toast(t('leaveLater'));
     }).finally(drawGauge);
     drawGauge();
   };
-  gauge.classList.toggle('lit', Boolean(table));
-  gauge.replaceChildren(el('i', { 'aria-hidden': 'true' }), el('span', el('b', t(!table ? 'notCounted' : joined ? 'countedTop' : 'counted')),
-    table ? el('button', { type: 'button', 'data-share': '', onclick: change }, t(joined ? 'leaveTop' : 'joinTop')) : el('small', t(need))));
+  const words = (title, about) => el('span', el('b', t(title)), el('small', t(about)));
+  gauge.classList.toggle('lit', Boolean(table && joined));
+  const old = gauge.querySelector('[data-share]');
+  if (table && old) { // рычаг остаётся тем же, чтобы его движение было видно
+    old.setAttribute('aria-checked', joined);
+    old.querySelector('small').textContent = t(joined ? 'seenByAll' : 'seenByYou');
+    return;
+  }
+  gauge.replaceChildren(...(table
+    ? [el('button', { type: 'button', role: 'switch', 'aria-checked': String(joined), 'data-share': '', onclick: change }, el('i', { 'aria-hidden': 'true' }), words('shared', joined ? 'seenByAll' : 'seenByYou'), lever())]
+    : [el('i', { 'aria-hidden': 'true' }), words('notCounted', need)]));
 }
 
 /** Счёт для рекорда: «По памяти» труднее, поэтому ×1,2. */
