@@ -128,20 +128,19 @@ export class Campaign {
     const { board, data, room } = this;
     if (!this.isExtra) room.next = data.heard + 1 < data.lineup.length ? room.prepare(data.lineup[data.heard + 1]) : Promise.resolve(null);
     const lastTrack = data.heard + 1 === board.turn * data.perTurn;
-    if (this.isExtra || (lastTrack && !isSharing(board))) this.spare = room.next.then(() => this.prepareExtra(this.isExtra ? data.extra + 1 : 0));
+    if (this.isExtra || (lastTrack && !isSharing(board))) this.spare = room.next.then(() => this.prepareExtra());
   }
 
-  /** n: который это дополнительный трек, чтобы бьющиеся чередовались. */
-  prepareExtra(n) {
+  prepareExtra() {
     const { room } = this;
     const ids = this.isExtra ? this.fighters() : this.board.ids;
-    return room.prepareExtra(ids, this.board.turn + n);
+    return room.prepareExtra(ids);
   }
 
   /** Следующий трек: из мини-раунда или дополнительный. */
   async nextTrack() {
     if (!this.isExtra) return this.room.next;
-    this.spare ??= this.prepareExtra(this.data.extra);
+    this.spare ??= this.prepareExtra();
     const round = await this.spare;
     this.spare = null;
     return round;

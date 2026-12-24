@@ -399,7 +399,7 @@ test('«По памяти» в «Похожих»: загаданный трек
 });
 
 test('«Чей голос»: до ответа видны только фото, потом имена', async (t) => {
-  const { client } = await setup(t, { ...fakeMusic, voice: async (track) => ({ media: { audio: 'https://x/v.mp3', cover: null }, singer: { title: track.artist, photo: 'me' }, rivals: ['r1', 'r2', 'r3', 'r4'].map((photo) => ({ title: `name ${photo}`, photo })) }) });
+  const { client } = await setup(t, { ...fakeMusic, voice: async (track) => ({ media: { audio: 'https://x/v.mp3', cover: null }, singer: { title: track.artist, photo: 'me' }, rivals: ['r1', 'r2', 'r3', 'r4'].map((photo) => ({ title: `name ${photo}`, photo })), fits: () => true }), singer: async () => null });
   const a = await client('anna', '', answerWith(0));
   a.send({ type: 'likes', tracks: tracks('A', 12) });
   a.send({ type: 'settings', mode: 'voice', typed: true, rounds: 5 });
@@ -674,7 +674,7 @@ test('рекорды уходят только после предупрежде
   assert.notEqual(calls[2][1].key, body.key);
 });
 
-test('режим «Артисты» играет только треки выбранных и по очереди', async (t) => {
+test('режим «Артисты» играет только треки выбранных', async (t) => {
   const music = { ...fakeMusic, artistTracks: async ({ name }) => Array.from({ length: 20 }, (_, i) => ({ title: `${name} song ${i}`, artist: name, artists: name, deezer: i + 1 })) };
   const { client } = await setup(t, music);
   const a = await client('anna');
@@ -694,8 +694,7 @@ test('режим «Артисты» играет только треки выб�
     assert.equal(m.round.options.length, 4);
     names.push(m.round.answer.artist);
   }
-  assert.equal(new Set(names.slice(0, 2)).size, 2);
-  assert.deepEqual([...new Set(names)].sort(), ['ABBA', 'Кино']);
+  assert.ok(names.every((name) => ['ABBA', 'Кино'].includes(name)));
 });
 
 test('треки артистов не нашлись: возврат в комнату, а отмена загрузки ничего не ломает', async (t) => {
@@ -1039,4 +1038,79 @@ test('после конца треков очередь пустая, а игр�
   room.pool = new Map([...tracks('a', 3), ...tracks('b', 1)].map((x) => [x.title, { ...x, key: x.title, owners: [x.title[0]] }]));
   assert.equal(new Set(Array.from({ length: 4 }, () => room.draw().track.key)).size, 4);
   assert.equal(room.draw(), null);
+});
+
+/** Комната без игроков: каждому раунду достаётся свой набор вариантов. */
+function bare(mode, likes, music, settings = {}) {
+  const room = new Room('TESTS', music);
+  Object.assign(room.settings, { mode, ...settings });
+  room.contenders = Object.keys(likes);
+  room.names = new Map(room.contenders.map((id) => [id, id]));
+  room.pool = new Map(Object.entries(likes).flatMap(([id, list]) => list.map((x) => [trackKey(x), { ...x, key: trackKey(x), owners: [id], savers: new Set(), fans: new Set() }])));
+  return room;
+}
+const songsOf = (artist, n, from = 0) => Array.from({ length: n }, (_, i) => ({ title: `hit${String.fromCharCode(97 + ((i + from) % 26), 97 + Math.floor((i + from) / 26))}`, artist, artists: artist }));
+
+test('лайкнутую песню нельзя узнать по тому, что остальных в лайках нет', async () => {
+  const room = bare('liked', { a: songsOf('Q', 8, 20) }, { ...fakeMusic, sameArtist: async () => songsOf('Q', 50) });
+  for (let i = 0; i < 4; i++) {
+    const { options } = await room.prepare();
+    assert.ok(options.every((o) => room.pool.has(trackKey(o))));
+  }
+});
+
+test('в «Похожих» неверные варианты такие же известные, как верный, и не из лайков', async () => {
+  const music = { ...fakeMusic, similar: async () => songsOf('Z', 8).map((x, i) => ({ ...x, id: i + 1 })), sameArtist: async () => songsOf('Z', 50) };
+  const top = new Set(songsOf('Z', 8).map((x) => x.title));
+  for (let i = 0; i < 20; i++) {
+    const { options } = await bare('similar', { a: songsOf('Q', 8) }, music).prepare();
+    assert.ok(options.every((o) => top.has(o.title)));
+  }
+});
+
+test('в «Обложке» короткий список игрока ответа не выдаёт', async () => {
+  const music = { ...fakeMusic, preview: async () => ({ audio: 'x', cover: 'c' }) };
+  let small = 0;
+  let all = 0;
+  for (let i = 0; i < 200; i++) {
+    const { options } = await bare('cover', { a: tracks('A', 300), b: tracks('B', 20) }, music).prepare();
+    small += options.filter((o) => o.title.startsWith('B')).length;
+    all += options.length;
+  }
+  assert.ok(Math.abs(small / all - 0.5) < 0.1);
+});
+
+test('в «Чей голос» знакомых артистов хотя бы трое, и двойников среди них нет', async () => {
+  const music = { ...fakeMusic,
+    voice: async (track) => ({ media: { audio: 'x', cover: null }, singer: { title: track.artist, photo: 'me' }, rivals: ['r1', 'r2', 'r3'].map((title) => ({ title, photo: title })), fits: (name) => name !== 'A artist 1' }),
+    singer: async (track) => ({ title: track.artist, photo: 'p' }) };
+  for (let i = 0; i < 30; i++) {
+    const { options, answer } = await bare('voice', { a: tracks('A', 12) }, music).prepare();
+    const known = options.filter((o) => o.title.startsWith('A artist'));
+    assert.equal(known.length, 3);
+    assert.equal(new Set(options.map((o) => o.title)).size, 4);
+    if (answer.artist !== 'A artist 1') assert.ok(!known.some((o) => o.title === 'A artist 1'));
+  }
+});
+
+test('«Выше или ниже»: ответ не чередуется сам собой, а когда треки кончились, последний сразу не повторяется', async () => {
+  let turns = 0;
+  let all = 0;
+  for (let g = 0; g < 300; g++) {
+    const fans = new Map();
+    const music = { ...fakeMusic, similar: async () => tracks(`n${Math.random()}`, 8).map((x, i) => ({ ...x, id: i + 1 })), fans: async (x) => ({ artist: x.artist, fans: fans.get(x.artist) ?? fans.set(x.artist, Math.exp(7 + Math.random() * 9)).get(x.artist), picture: null }) };
+    const room = bare('popular', { a: tracks('A', 40) }, music, { higher: true });
+    let last = null;
+    for (let i = 0; i < 8; i++) {
+      const { correct: [now] } = await room.prepare();
+      if (last !== null) turns += now !== last;
+      if (last !== null) all++;
+      last = now;
+    }
+  }
+  assert.ok(turns / all < 0.635, String(turns / all)); // у случайных артистов было бы 0,67
+  const room = bare('voice', { a: tracks('A', 6) }, { ...fakeMusic, voice: async (x) => ({ media: { audio: 'x' }, singer: { title: x.artist }, rivals: ['r1', 'r2', 'r3'].map((title) => ({ title })), fits: () => true }), singer: async () => null });
+  const heard = [];
+  for (let i = 0; i < 30; i++) heard.push((await room.prepare()).answer.key);
+  assert.ok(heard.every((key, i) => !heard.slice(Math.max(0, i - 3), i).includes(key)));
 });

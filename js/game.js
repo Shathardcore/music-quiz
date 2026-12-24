@@ -18,6 +18,7 @@ const TRIES = 3; // попыток за раунд в режиме «По пам
 const TWISTS = ['reverse', 'fast', 'slow']; // что происходит со звуком в режиме backwards
 const FANS_GAP = 1.15; // во сколько раз должно отличаться число фанатов в «Выше или ниже»
 const RANK_GAP = 60_000; // насколько самый популярный трек (0–1 000 000 в Deezer) должен опережать остальные, чтобы ответ был честным
+const NEAR = 12; // из скольких соседних по известности песен артиста берутся неверные варианты
 const HEARTS = [3, 5, 7];
 const EXCUSED = 3; // столько раундов дуэли обрыв связи не стоит сердечка
 const DUEL_ROUNDS = 30; // дальше дуэль решают оставшиеся сердечки и очки
@@ -481,11 +482,32 @@ export class Room {
       const q = this.queues.find((x) => x.owner === owner && x.list.length) ?? this.pickQueue();
       if (!q) return null;
       const track = q.list.pop();
-      if (this.drawn.has(track.key)) continue;
+      if (this.drawn.has(track.key) || (this.settings.mode !== 'similar' && this.used.has(track.key))) continue; // мог прозвучать соперником
       this.drawn.add(track.key);
       this.turns.set(q.owner, (this.turns.get(q.owner) ?? 0) + 1);
       return { track, owner: q.owner };
     }
+  }
+
+  /** Весь пул в случайном порядке, где у каждого игрока поровну мест: иначе варианты были бы почти все от того, у кого лайков больше. */
+  mixed() {
+    const lists = new Map();
+    for (const t of this.pool.values()) for (const o of t.owners) (lists.get(o) ?? lists.set(o, []).get(o)).push(t);
+    const queues = [...lists.values()].map(shuffle);
+    const order = new Set();
+    while (queues.length) {
+      const at = randomInt(queues.length);
+      const track = queues[at].pop();
+      if (track) order.add(track);
+      else queues.splice(at, 1);
+    }
+    return this.freshFirst([...order]);
+  }
+
+  /** Уже звучавшее в конец: про такой вариант известно, что он неверный. */
+  freshFirst(list) {
+    const old = (t) => this.used.has(t.key ?? trackKey(t));
+    return [...list.filter((t) => !old(t)), ...list.filter(old)];
   }
 
   /** owner: в «Захвате» за ход звучит по треку каждого. */
@@ -498,7 +520,7 @@ export class Room {
         recycled = true;
         this.queues = null;
         this.heard.clear();
-        this.used.clear(); // всё уже звучало, начинаем пул заново
+        this.used = new Set([...this.used].slice(-Math.floor(this.used.size / 2))); // всё уже звучало, возвращаем то, что было давно
         continue;
       }
       const round = await this.pickRound(pick).catch(() => null);
@@ -512,20 +534,21 @@ export class Room {
 
   /**
    * Дополнительный трек «Захвата» не должен помогать никому из бьющихся: сначала похожий, которого нет ни у кого в лайках,
-   * потом трек того, кто не бьётся, и только если таких нет, треки самих бьющихся по очереди.
+   * потом трек того, кто не бьётся, и только если таких нет, треки самих бьющихся. От чьей музыки он пойдёт, решает случай.
    */
-  async prepareExtra(ids, n) {
-    const turn = (list) => list[n % list.length];
+  async prepareExtra(ids) {
+    const any = (list) => list[randomInt(list.length)];
     const fighting = this.contenders.filter((id) => ids.includes(id));
-    const seeds = shuffle([...this.pool.values()].filter((track) => track.owners.includes(turn(fighting.length ? fighting : this.contenders))));
+    const near = any(fighting.length ? fighting : this.contenders);
+    const seeds = shuffle([...this.pool.values()].filter((track) => track.owners.includes(near)));
     for (const track of seeds.slice(0, 5)) {
-      const round = await this.similarRound({ track, owner: turn(fighting.length ? fighting : this.contenders) }).catch(() => null);
+      const round = await this.similarRound({ track, owner: near }).catch(() => null);
       if (!round) continue;
       this.used.add(round.answer.key);
       return round;
     }
     const others = this.contenders.filter((id) => !ids.includes(id));
-    return this.prepare(turn(others.length ? others : this.contenders));
+    return this.prepare(any(others.length ? others : this.contenders));
   }
 
   /** Откуда трек: names лайкнули его, savers слушают без лайка, fans назвали артиста любимым. */
@@ -554,11 +577,26 @@ export class Room {
     return this.makeRound(track, options, correct, media, { kind: 'whose', ...this.credit(track) }, track);
   }
 
-  /** Четыре фото, на одном тот, кто поёт. Неверные из самых похожих, чтобы жанр ничего не выдал. */
+  /**
+   * Четыре фото, на одном тот, кто поёт. Неверные похожи на него, чтобы жанр ничего не выдал, но хотя бы два из них тоже
+   * из музыки игроков: иначе верным почти всегда был бы единственный знакомый.
+   */
   async voiceRound({ track }) {
     const found = await this.music.voice(track);
-    if (!found || found.rivals.length < 3) return null;
-    const options = shuffle([found.singer, ...shuffle(found.rivals.slice(0, 10)).slice(0, 3)]);
+    if (!found) return null;
+    const known = new Set([...this.pool.values()].map((t) => norm(t.artist)));
+    const ours = shuffle(found.rivals.filter((r) => known.has(norm(r.title)))).slice(0, 3);
+    const tried = new Set([track.artist, ...ours.map((r) => r.title)].map(norm));
+    for (const t of ours.length < 2 ? this.mixed() : []) {
+      if (ours.length === 2 || tried.size > 8) break;
+      if (tried.has(norm(t.artist)) || !found.fits(t.artist)) continue;
+      tried.add(norm(t.artist));
+      const person = await this.music.singer(t).catch(() => null);
+      if (person) ours.push(person);
+    }
+    const rivals = [...ours, ...shuffle(found.rivals.slice(0, 10).filter((r) => !ours.includes(r)))].slice(0, 3);
+    if (rivals.length < 3) return null;
+    const options = shuffle([found.singer, ...rivals]);
     return this.makeRound(track, options, [options.indexOf(found.singer)], found.media, { kind: 'liked', ...this.credit(track) });
   }
 
@@ -573,7 +611,7 @@ export class Room {
       }
       return picked;
     };
-    let options = others(shuffle([...this.pool.values()]));
+    let options = others(this.mixed());
     if (options.length < 3) options = others([...options, ...shuffle(await this.music.similar(track))]);
     if (options.length < 3) return null;
     return this.trackRound(track, options, media, { kind: 'liked', ...this.credit(track) });
@@ -614,22 +652,35 @@ export class Room {
     return this.settings.mode === 'popular' && this.settings.higher;
   }
 
-  /** «Выше или ниже»: популярнее ли новый артист прошлого. Угаданный артист сам становится прошлым. */
+  /**
+   * «Выше или ниже»: популярнее ли новый артист прошлого. Угаданный артист сам становится прошлым.
+   * Ответ выбирает монета, и под него ищется артист: у случайных артистов «выше» и «ниже» чаще чередуются, и угадывать можно без музыки.
+   */
   async higherRound({ track }) {
+    const prev = this.last;
+    const up = Math.random() < 0.5;
     // Половина артистов со стороны, иначе у гостя с пятью любимыми они сразу пошли бы по кругу.
-    const near = Math.random() < 0.5 ? shuffle(await this.music.similar(track).catch(() => [])).slice(0, 4) : [];
-    for (const t of [...near, track]) {
+    const near = [...new Map(shuffle(await this.music.similar(track).catch(() => [])).map((t) => [norm(t.artist), t])).values()].slice(0, 6);
+    const fits = []; // подошли монете
+    const rest = [];
+    for (const t of Math.random() < 0.5 ? [...near, track] : [track, ...near]) {
       const name = norm(t.artist);
-      if (this.heard.has(name) || name === norm(this.last?.artist ?? '')) continue;
+      if (this.heard.has(name) || name === norm(prev?.artist ?? '') || [...fits, ...rest].some((x) => norm(x.t.artist) === name)) continue;
       const next = await this.music.fans(t).catch(() => null);
       if (!next) continue;
-      const prev = this.last;
       if (prev && Math.max(prev.fans, next.fans) < Math.min(prev.fans, next.fans) * FANS_GAP) continue;
+      (!prev || (next.fans > prev.fans) === up ? fits : rest).push({ t, next });
+      if (fits.length === (prev ? 2 : 1)) break;
+    }
+    // Из двух подходящих берём ближнего к прошлому: после самого большого артиста дальше было бы только «ниже».
+    const gap = ({ next }) => Math.abs(Math.log(next.fans / (prev?.fans ?? next.fans)));
+    const closest = (list) => list.sort((x, y) => gap(x) - gap(y));
+    for (const { t, next } of [...closest(fits), ...closest(rest)]) {
       const media = await this.media({ ...t, deezer: t.deezer ?? t.id }).catch(() => null);
       if (!media) continue;
-      this.heard.add(name);
+      this.heard.add(norm(t.artist));
       this.last = next;
-      if (!prev) continue; // самый первый артист, с ним сравним следующего
+      if (!prev) return this.higherRound({ track }); // это самый первый артист, с ним сравним следующего
       const origin = t === track ? { kind: 'liked', ...this.credit(track) } : { kind: 'similar', ...this.credit(track), artist: track.artist };
       const round = this.makeRound(t, [{ way: 'up' }, { way: 'down' }], [next.fans > prev.fans ? 0 : 1], media, origin);
       return { ...round, versus: { prev, next } };
@@ -643,17 +694,27 @@ export class Room {
     return (track.deezer && await this.music.previewById(track.deezer)) || this.music.preview(track);
   }
 
-  /** Неверные варианты из песен того же артиста, а если их мало, из spare и общего пула. */
-  async lookalikesOf(track, spare) {
-    const own = await this.music.sameArtist(track).catch(() => []);
+  /**
+   * Неверные варианты из песен того же артиста, а если их мало, из spare и общего пула. По ним самим ответ угадать нельзя:
+   * лайкнутые песни артиста идут первыми, остальные примерно той же известности, а уже звучавшие последними.
+   * hits: ответ взят из стольких главных песен артиста, которого никто не лайкал.
+   */
+  async lookalikesOf(track, spare, hits = 0) {
+    const own = (await this.music.sameArtist(track).catch(() => [])).map((t) => ({ ...t, key: trackKey(t) }));
     // Подпись берём из того же списка, что и неверные варианты, чтобы ответ не выдавало другое написание.
-    const same = own.find((t) => norm(t.title) === norm(track.title));
-    let options = this.lookalikes(track, shuffle(own));
+    const at = own.findIndex((t) => norm(t.title) === norm(track.title));
+    const from = Math.max(0, Math.min(own.length - NEAR, (at < 0 ? own.length : at) - randomInt(NEAR)));
+    const near = hits ? own.slice(0, hits) : own.slice(from, from + NEAR);
+    const singer = `${norm(track.artist)}|`;
+    const liked = [...this.pool.values()].filter((t) => t.key.startsWith(singer));
+    const strange = (list) => shuffle(list.filter((t) => !this.pool.has(t.key)));
+    const order = hits ? [...strange(near), ...strange(own), ...shuffle(own)] : [...shuffle(liked), ...shuffle(near), ...shuffle(own)];
+    let options = this.lookalikes(track, this.freshFirst(order));
     if (options.length < 3) {
       const others = await Promise.resolve(spare()).catch(() => []);
-      options = this.lookalikes(track, [...options, ...shuffle(others), ...shuffle([...this.pool.values()])]);
+      options = this.lookalikes(track, [...options, ...this.freshFirst(shuffle(others)), ...this.mixed()]);
     }
-    return { answer: { ...track, title: same?.title ?? track.title, artists: same?.artists ?? track.artists }, options };
+    return { answer: { ...track, title: own[at]?.title ?? track.title, artists: own[at]?.artists ?? track.artists }, options };
   }
 
   lookalikes(answer, candidates) {
@@ -682,7 +743,7 @@ export class Room {
     const found = list.find((t) => !this.pool.has(t.key) && !this.used.has(t.key));
     if (!found) return null;
     const typed = this.isTyped();
-    const { answer, options } = typed ? { answer: found, options: [] } : await this.lookalikesOf(found, () => list);
+    const { answer, options } = typed ? { answer: found, options: [] } : await this.lookalikesOf(found, () => list, 8);
     if (!typed && options.length < 3) return null;
     const media = await this.music.previewById(found.id);
     if (!media) return null;

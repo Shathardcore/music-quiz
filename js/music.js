@@ -80,6 +80,7 @@ const SAME_VOICE = [['Miyagi', 'Эндшпиль', 'Andy Panda', 'Miyagi & Эн�
   ['Наутилус Помпилиус', 'Вячеслав Бутусов', 'Ю-Питер'], ['Nirvana', 'Foo Fighters'], ['The Beatles', 'Paul McCartney', 'John Lennon', 'George Harrison', 'Wings'], ['Genesis', 'Phil Collins', 'Peter Gabriel'],
   ['The Police', 'Sting'], ['Oasis', "Noel Gallagher's High Flying Birds", 'Liam Gallagher', 'Beady Eye'], ['Soundgarden', 'Audioslave', 'Chris Cornell'], ['Slipknot', 'Stone Sour', 'Corey Taylor'],
   ['Linkin Park', 'Fort Minor', 'Mike Shinoda'], ['Black Sabbath', 'Ozzy Osbourne'], ['Radiohead', 'Thom Yorke'], ['Агата Кристи', 'Глеб Самойлов', 'Вадим Самойлов'], ['Сплин', 'Александр Васильев']].map((list) => list.map(norm));
+const person = (a, name = a.name) => ({ title: name, photo: a.picture_big });
 const KNOWN = 1000; // у артистов с меньшим числом фанатов вместо фото часто обложка
 
 export function createMusic() {
@@ -168,16 +169,23 @@ export function createMusic() {
     const partners = [full, ...hits].flatMap((t) => (t.contributors ?? []).map((c) => c.name));
     const twins = SAME_VOICE.filter((list) => list.includes(norm(track.artist)) || list.includes(norm(found.artist.name))).flat();
     const names = [track.artist, ...(track.artists ?? '').split(', '), ...partners, ...twins].filter(Boolean);
-    const rivals = related.filter((a) => hasPhoto(a) && a.nb_fan >= KNOWN && !names.some((name) => sameArtist(name, a.name)));
-    const person = (a, name = a.name) => ({ title: name, photo: a.picture_big });
-    return { media: { audio: found.preview, cover: found.album?.cover_big ?? null }, singer: person(found.artist, track.artist), rivals: rivals.map((a) => person(a)) };
+    const fits = (name) => !names.some((x) => sameArtist(x, name)) && !twins.includes(norm(name));
+    const rivals = related.filter((a) => hasPhoto(a) && a.nb_fan >= KNOWN && fits(a.name));
+    return { media: { audio: found.preview, cover: found.album?.cover_big ?? null }, singer: person(found.artist, track.artist), rivals: rivals.map((a) => person(a)), fits };
+  }
+
+  /** Артист трека с фото, если оно настоящее. */
+  async function singer(track) {
+    const found = await findOnDeezer(track);
+    const artist = found?.artist;
+    return hasPhoto(artist) && !artist.picture_big.includes(found.album?.md5_image || '-') ? person(artist, track.artist) : null;
   }
 
   /** Другие популярные треки того же артиста. */
   async function sameArtistTracks(track) {
     const artist = await artistOf(track);
     if (!artist) return [];
-    const { data = [] } = await deezer(`/artist/${artist.id}/top?limit=30`);
+    const { data = [] } = await deezer(`/artist/${artist.id}/top?limit=50`);
     return data.map((t) => ({ title: cleanTitle(t.title), artist: track.artist, artists: allArtists(t, artist, track.artist) }));
   }
 
@@ -232,5 +240,5 @@ export function createMusic() {
     return data.filter((t) => t.preview).map((t) => ({ title: cleanTitle(t.title), artist: name, artists: allArtists(t, { id }, name), deezer: t.id }));
   }
 
-  return { voice, findSong, findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
+  return { voice, singer, findSong, findArtists, artistTracks, fans, popularity, preview, reversible, similar, sameArtist: sameArtistTracks, previewById };
 }
