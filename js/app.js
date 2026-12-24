@@ -1765,6 +1765,7 @@ const standings = () => (state.field ? chips() : state.solo ? scoreCard() : boar
 /** «Захват»: чей это помощник. */
 function helping(p) {
   const lord = state.players.find((q) => q.id === state.field?.lords[p.id]);
+  if (lord && state.field.seats.length === 2) return t('castleLost'); // вдвоём партия на этом кончается
   return lord && (p.team === null || lord.team !== p.team) && t('helps', { name: lord.name }); // за свою команду воюют и так
 }
 
@@ -1869,7 +1870,7 @@ function chips() {
   const queue = state.field.share?.queue; // на разделе карточки стоят в порядке ходов
   const turn = (p) => (queue ? queue.findIndex((q) => q.id === p.id) : p.place);
   return players.map((p) => ({ ...p, online: state.players.find((q) => q.id === p.id)?.online, answered: state.players.find((q) => q.id === p.id)?.answered })).filter((p) => seats.includes(p.id)).sort((a, b) => turn(a) - turn(b)).map((p) => {
-    const lord = state.players.find((q) => q.id === lords[p.id]);
+    const lord = seats.length > 2 && state.players.find((q) => q.id === lords[p.id]);
     const share = queue?.[turn(p)];
     const node = el('div.seat', el('span.faces2', avatar(p), lord && avatar(lord)),
       state.phase !== 'fight' && (p.id === rival ? swords('foe') : raiders.includes(p.id) && swords('raider')),
@@ -1944,7 +1945,7 @@ function fieldText() {
   if (phase === 'fight') {
     const lines = [];
     const fell = field.fights.filter((f) => f.fell);
-    for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(field.lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(field.lords[f.owner]) }));
+    if (field.seats.length > 2) for (const f of fell) lines.push(f.owner === me ? t('nowHelp', { name: nameOf(field.lords[me]) }) : t('castleFell', { name: nameOf(f.owner), lord: nameOf(field.lords[f.owner]) }));
     const mine = field.fights.find((f) => f.by === me);
     const lost = field.fights.filter((f) => f.owner === me && f.won && !f.fell && !f.castle).length;
     const held = field.fights.filter((f) => f.owner === me && !f.won).length;

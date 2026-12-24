@@ -83,7 +83,9 @@ test('после третьей башни земли переходят поб�
   assert.ok(Object.values(b.cells).every((c) => c.owner !== 'b'));
   assert.equal(b.cells[castle].castle, false);
   assert.ok(targets(b, 'b').length && targets(b, 'b').every((k) => b.cells[k].owner === 'c'));
-  assert.equal(landScore(b, 'b'), landScore(b, 'a'));
+  assert.equal(landScore(b, 'b'), 0, 'у помощника своих очков нет');
+  b.bonus.b += 8;
+  assert.equal(landScore(b, 'a'), Object.values(b.cells).reduce((n, c) => n + (c.owner !== 'a' ? 0 : c.castle ? 10 : 2), 0) + b.bonus.a + b.bonus.b, 'его задание засчитано хозяину');
 
   const key = targets(b, 'b').find((k) => !b.cells[k].castle);
   aim(b, 'b', key);
