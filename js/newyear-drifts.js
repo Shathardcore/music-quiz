@@ -5,7 +5,7 @@ const GRAVITY = 1500; // точек в секунду за секунду, ка�
 const STEP = 2.5; // ширина столбика снега
 const LAYER = 5; // ровный слой, на нём растут сугробы
 const PILE = 48; // выше снег не держится
-const BALL = { least: 7, most: 31 }; // радиус кома: меньше не слепить, больше рассыпается
+const LEAST = 7; // радиус самого маленького кома, наибольшего нет: ком растёт, пока есть снег
 const HARD = 720; // скорость удара, от которой ком рассыпается
 const REST = 5000; // сколько миллисекунд расчищенное место остаётся чистым
 const MELT = 45000; // через сколько брошенный ком начинает таять, снеговик не тает
@@ -149,12 +149,12 @@ export function drifting(layer, flake) {
   };
 
   /** Снять снег вокруг x и вернуть, сколько сняли. */
-  const scoop = (bed, x, wide, part = 1) => {
+  const scoop = (bed, x, wide, part = 1, depth = Infinity) => {
     const now = performance.now();
     let sum = 0;
     for (let i = column(bed, x - wide); i <= column(bed, x + wide); i++) {
       const soft = clamp(1.7 * (1 - Math.abs(bed.box.left + i * across(bed) - x) / wide), 0, 1) * part;
-      const taken = (bed.snow[i] - 0.8) * soft; // тонкая плёнка остаётся
+      const taken = Math.min(depth, bed.snow[i] - 0.8) * soft; // тонкая плёнка остаётся
       if (taken <= 0) continue;
       bed.snow[i] -= taken;
       bed.swept[i] = now;
@@ -163,7 +163,7 @@ export function drifting(layer, flake) {
     return sum * bed.scale * across(bed);
   };
 
-  /** Крутые горки осыпаются. */
+  /** Крутые горки осыпаются, острые вершины сглаживаются. */
   const settle = (bed) => {
     const steep = STEP * 0.8;
     for (let i = 1; i < bed.snow.length; i++) {
@@ -172,6 +172,10 @@ export function drifting(layer, flake) {
       const move = (over - Math.sign(over) * steep) * 0.35;
       bed.snow[i] -= move;
       bed.snow[i - 1] += move;
+    }
+    for (let i = 1; i < bed.snow.length - 1; i++) {
+      const bend = (bed.snow[i - 1] + bed.snow[i + 1]) / 2 - bed.snow[i];
+      if (Math.abs(bend) > 0.12) bed.snow[i] += (bend - Math.sign(bend) * 0.12) * 0.4;
     }
   };
 
@@ -194,7 +198,7 @@ export function drifting(layer, flake) {
 
   const create = (x, y, amount, bed) => {
     const roll = Math.random;
-    const ball = { x, y, r: Math.sqrt(amount / Math.PI), vx: 0, vy: 0, turn: roll() * 7, bed, touched: performance.now(), lumps: Array.from({ length: 11 }, () => 0.965 + roll() * 0.07), dents: Array.from({ length: 6 }, () => ({ at: roll() * 7, far: 0.15 + roll() * 0.65, size: 0.16 + roll() * 0.2 })) };
+    const ball = { x, y, r: Math.sqrt(amount / Math.PI), vx: 0, vy: 0, turn: roll() * 7, bed, touched: performance.now(), pushed: 0, lumps: Array.from({ length: 11 }, () => 0.965 + roll() * 0.07), dents: Array.from({ length: 6 }, () => ({ at: roll() * 7, far: 0.15 + roll() * 0.65, size: 0.16 + roll() * 0.2 })) };
     balls.push(ball);
     return ball;
   };
@@ -212,10 +216,11 @@ export function drifting(layer, flake) {
   /** Мелкий ком прилипает к большому, если они коснулись. Возвращает, цел ли этот ком. */
   const stick = (ball) => {
     for (const other of balls) {
-      if (other === ball || other.bed !== ball.bed || Math.abs(other.x - ball.x) > (other.r + ball.r) * 0.96) continue;
+      if (other === ball || other.bed !== ball.bed || Math.abs(other.x - ball.x) > other.r + ball.r) continue;
       const [small, big] = ball.r < other.r ? [ball, other] : [other, ball];
       if (small.r > big.r * 0.62 || onTop(small)) continue;
-      big.r = Math.min(BALL.most * unit, Math.hypot(big.r, small.r));
+      big.r = Math.hypot(big.r, small.r);
+      shed(small.x, small.y, mass(small.r) * 0.15);
       balls = balls.filter((b) => b !== small);
       if (small === ball) return false;
     }
@@ -233,13 +238,63 @@ export function drifting(layer, flake) {
         ball.bed = undefined; // скатился с края
         return;
       }
-      ball.r = Math.sqrt(ball.r ** 2 + (scoop(bed, ball.x, Math.max(5 * bed.scale, ball.r * 0.45)) * 0.95) / Math.PI);
+      // Ровный слой собирает целиком, а с высокого сугроба только верх, и переезжает его
+      const wide = Math.max(5 * bed.scale, ball.r * 0.45);
+      const depth = (9 + (ball.r / bed.scale) * 0.25) * Math.min(1, Math.abs(dx / steps) / wide);
+      ball.r = Math.sqrt(ball.r ** 2 + scoop(bed, ball.x, wide, 1, depth) / Math.PI);
     }
-    if (ball.r > BALL.most * bed.scale) crumble(ball, ball.vx);
   };
 
-  const seat = (ball) => edge(ball.bed, ball.x) - ball.r * 0.96 - Math.min(3 * ball.bed.scale, bed0(ball) * 0.4);
-  const bed0 = (ball) => ball.bed.snow[column(ball.bed, ball.x)] * ball.bed.scale;
+  /** Где лежит центр кома: он опирается на снег по всей ширине и чуть вдавлен в него. */
+  const seat = (ball) => {
+    const { bed, r } = ball;
+    let y = Infinity;
+    for (let i = column(bed, ball.x - r * 0.9); i <= column(bed, ball.x + r * 0.9); i++) {
+      const x = bed.box.left + i * across(bed);
+      const off = Math.min(Math.abs(x - ball.x), r);
+      const high = bed.snow[i] * bed.scale;
+      y = Math.min(y, edge(bed, x) - high + Math.min(high * 0.4, 3 * bed.scale) - Math.sqrt(r * r - off * off));
+    }
+    return y;
+  };
+  /** Наклон снега под комом: больше нуля, если ниже справа. */
+  const tilt = (ball) => {
+    const { bed, r } = ball;
+    const from = Math.max(bed.box.left, ball.x - r * 0.7);
+    const to = Math.min(bed.box.left + bed.box.width, ball.x + r * 0.7);
+    return to > from ? (surface(bed, to) - surface(bed, from)) / (to - from) : 0;
+  };
+
+  /** Комья не проходят друг в друга: лежащие раздвигаются, снеговик стоит на месте. */
+  const part = () => {
+    const low = balls.filter((b) => b.bed?.seen);
+    let moved = false;
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < low.length; i++) {
+        for (let k = i + 1; k < low.length; k++) {
+          const [a, b] = low[i].x <= low[k].x ? [low[i], low[k]] : [low[k], low[i]];
+          if (!a.bed || a.bed !== b.bed) continue;
+          const room = Math.sqrt(Math.max(0, (a.r + b.r) ** 2 - (a.y - b.y) ** 2));
+          const over = room - (b.x - a.x);
+          if (over < 0.3) continue;
+          const still = [a, b].map((ball) => Boolean(onTop(ball)));
+          if (still[0] && still[1]) continue;
+          // Толкает тот, кто быстрее, уступает другой
+          const share = still[0] ? 0 : still[1] ? 1 : Math.abs(a.vx) > Math.abs(b.vx) + 20 ? 0.1 : Math.abs(b.vx) > Math.abs(a.vx) + 20 ? 0.9 : 0.5;
+          if (a.vx > b.vx) {
+            const both = still[0] || still[1] ? 0 : (a.vx + b.vx) / 2;
+            a.vx = both;
+            b.vx = both;
+          }
+          if (share) roll(a, -over * share);
+          if (share < 1) roll(b, over * (1 - share));
+          a.touched = b.touched = performance.now();
+          moved = true;
+        }
+      }
+    }
+    return moved;
+  };
 
   /** Верхний ком, на который можно поставить этот. */
   const rung = (ball, reach) => {
@@ -271,7 +326,7 @@ export function drifting(layer, flake) {
       return;
     }
     const speed = Math.hypot(ball.vx, ball.vy);
-    const hit = balls.find((b) => b !== ball && !b.held && base(b).bed?.seen && base(b) !== ball && Math.hypot(b.x - ball.x, b.y - ball.y) < (b.r + ball.r) * 0.85);
+    const hit = balls.find((b) => b !== ball && !b.held && base(b).bed?.seen && base(b) !== ball && Math.hypot(b.x - ball.x, b.y - ball.y) < b.r + ball.r);
     if (hit) {
       const below = speed < HARD * unit && rung(ball, 1);
       if (below) return stack(ball, below);
@@ -280,7 +335,16 @@ export function drifting(layer, flake) {
         crumble(target, ball.vx);
         return crumble(ball, ball.vx);
       }
-      ball.vx = (Math.sign(ball.x - hit.x) || 1) * Math.max(90 * unit, Math.abs(ball.vx) * 0.4);
+      const far = Math.hypot(ball.x - hit.x, ball.y - hit.y) || 1;
+      const n = { x: (ball.x - hit.x) / far || 0.1, y: (ball.y - hit.y) / far };
+      ball.x = hit.x + n.x * (hit.r + ball.r);
+      ball.y = hit.y + n.y * (hit.r + ball.r);
+      const into = ball.vx * n.x + ball.vy * n.y;
+      if (into < 0) {
+        ball.vx -= 1.3 * into * n.x;
+        ball.vy -= 1.3 * into * n.y;
+      }
+      ball.vx += (Math.sign(n.x) || 1) * 30 * unit; // на макушке не застревает
     }
     const foot = ball.r * 0.9;
     for (const bed of shown()) {
@@ -305,6 +369,16 @@ export function drifting(layer, flake) {
       ball.turn += (x - ball.x) / ball.r / 6;
       ball.x += (x - ball.x) * Math.min(1, passed * 40);
       ball.y += (y - ball.y) * Math.min(1, passed * 40);
+      const mine = tower(ball);
+      for (const other of balls) { // обходит лежащие комья поверху
+        if (mine.includes(other) || !base(other).bed?.seen) continue;
+        const far = Math.hypot(ball.x - other.x, ball.y - other.y) || 1;
+        if (far >= ball.r + other.r) continue;
+        const n = { x: (ball.x - other.x) / far, y: Math.min(-0.35, (ball.y - other.y) / far) };
+        const long = Math.hypot(n.x, n.y);
+        ball.x = other.x + (n.x / long) * (ball.r + other.r);
+        ball.y = other.y + (n.y / long) * (ball.r + other.r);
+      }
     }
     for (const ball of [...balls]) {
       if (!balls.includes(ball) || ball.below || ball.held) continue;
@@ -314,23 +388,13 @@ export function drifting(layer, flake) {
         continue;
       }
       if (!ball.bed.seen) continue;
+      const slope = onTop(ball) || performance.now() - ball.pushed < 90 ? 0 : tilt(ball);
+      if (Math.abs(slope) > (Math.abs(ball.vx) > 3 ? 0.12 : 0.4)) ball.vx += clamp(slope, -1, 1) * GRAVITY * unit * 0.4 * passed; // с горки едет, в горку тормозит
       if (Math.abs(ball.vx) > 3) {
         ball.vx *= Math.exp(-passed * 2.4);
         roll(ball, ball.vx * passed);
         busy = true;
         if (ball.bed && !stick(ball)) continue;
-        for (const other of balls) {
-          const gap = other.x - ball.x;
-          if (other === ball || other.bed !== ball.bed || !ball.bed || Math.abs(gap) > (other.r + ball.r) * 0.96) continue;
-          if (onTop(other)) {
-            if (Math.abs(ball.vx) > 420 * unit) crumble(ball, ball.vx);
-            else ball.x = other.x - Math.sign(gap || 1) * (other.r + ball.r) * 0.97;
-          } else if (gap * ball.vx > 0) {
-            other.vx = ball.vx * 0.8;
-            other.touched = performance.now();
-          }
-          ball.vx *= 0.2;
-        }
       } else ball.vx = 0;
       if (ball.bed && balls.includes(ball)) {
         const y = seat(ball);
@@ -338,6 +402,7 @@ export function drifting(layer, flake) {
         ball.y += (y - ball.y) * Math.min(1, passed * 22);
       }
     }
+    if (part()) busy = true;
     for (const ball of balls) {
       if (!ball.below) continue;
       const { below } = ball;
@@ -507,15 +572,25 @@ export function drifting(layer, flake) {
       pen.stroke();
     }
     // Смотрит туда, где мышка или палец
-    head.look = (head.look ?? 0) + (clamp(((before?.x ?? x + 90) - x) / (110 * unit), -1, 1) - (head.look ?? 0)) * 0.14;
+    const aim = { x: ((before?.x ?? x + 90) - x) / (110 * unit), y: ((before?.y ?? y) - y) / (110 * unit) };
+    const far = Math.max(1, Math.hypot(aim.x, aim.y));
+    head.look ??= { x: 0, y: 0 };
+    head.look.x += (aim.x / far - head.look.x) * 0.14;
+    head.look.y += (aim.y / far - head.look.y) * 0.14;
     const { look } = head;
-    for (const side of [-1, 1]) dot(x + (look * 0.3 + side * 0.31 * (1 - Math.abs(look) * 0.12)) * r, y - r * 0.18, Math.max(1, r * 0.1), '#2a2a26');
-    pen.fillStyle = '#e2703a';
+    const face = { x: x + look.x * 0.26 * r, y: y + (look.y * 0.24 - 0.02) * r };
+    for (const side of [-1, 1]) dot(face.x + side * 0.31 * (1 - Math.abs(look.x) * 0.12) * r, face.y - r * 0.16, Math.max(1, r * 0.1), '#2a2a26');
+    // Морковка: круглое основание и кончик в сторону взгляда
+    const root = { x: face.x, y: face.y + r * 0.12 };
+    const tip = { x: root.x + look.x * 0.72 * r, y: root.y + look.y * 0.5 * r };
+    const long = Math.hypot(tip.x - root.x, tip.y - root.y) || 1;
+    const wide = { x: (-(tip.y - root.y) / long) * 0.1 * r, y: ((tip.x - root.x) / long) * 0.1 * r };
+    dot(root.x, root.y, r * 0.1, '#e2703a');
     pen.beginPath();
-    pen.moveTo(x + (look * 0.24 - 0.02) * r, y + r * 0.02);
-    pen.quadraticCurveTo(x + (look * 0.8 + 0.06) * r, y + r * 0.03, x + look * 0.98 * r, y + r * 0.13);
-    pen.quadraticCurveTo(x + look * 0.6 * r, y + r * 0.24, x + (look * 0.24 - 0.02) * r, y + r * 0.22);
-    pen.arc(x + look * 0.24 * r, y + r * 0.12, r * 0.1, Math.PI / 2, Math.PI * 2.5);
+    pen.moveTo(root.x + wide.x, root.y + wide.y);
+    pen.lineTo(tip.x, tip.y);
+    pen.lineTo(root.x - wide.x, root.y - wide.y);
+    pen.closePath();
     pen.fill();
   };
 
@@ -568,7 +643,7 @@ export function drifting(layer, flake) {
     else refresh();
   }, 1000);
 
-  /* Мышка и палец. Кнопки важнее снега: нажатие на кнопку снег не трогает */
+  /* Мышка и палец. На кнопке снег не трогается, но ком, который её закрыл, берётся: иначе его не скинуть */
 
   const at = (e) => ({ x: e.clientX + scrollX, y: e.clientY + scrollY, t: performance.now() });
   const under = (p, slack) => balls.filter((b) => (base(b).bed?.seen || !base(b).bed) && Math.hypot(b.x - p.x, b.y - p.y) < b.r + slack).at(-1);
@@ -585,7 +660,7 @@ export function drifting(layer, flake) {
   };
 
   /** Взять ком (со всем, что на нём стоит) или зачерпнуть снег. */
-  const grab = (p, slack = 2) => {
+  const grab = (p, slack = 6) => {
     let ball = under(p, slack);
     if (!ball) {
       const bed = bedAt(p);
@@ -593,8 +668,8 @@ export function drifting(layer, flake) {
       const wide = 17 * bed.scale;
       let there = 0;
       for (let i = column(bed, p.x - wide); i <= column(bed, p.x + wide); i++) there += bed.snow[i] * bed.scale * across(bed);
-      if (there < mass(BALL.least * bed.scale) * 0.5) return false;
-      ball = create(p.x, p.y, Math.max(mass(BALL.least * bed.scale), scoop(bed, p.x, wide) * 1.1));
+      if (there < mass(LEAST * bed.scale) * 0.5) return false;
+      ball = create(p.x, p.y, Math.max(mass(LEAST * bed.scale), scoop(bed, p.x, wide) * 1.1));
     }
     if (ball.bed && onTop(ball)) return tumble(ball);
     if (ball.below) ball.below.touched = performance.now();
@@ -638,19 +713,22 @@ export function drifting(layer, flake) {
     const along = Math.abs(to.x - from.x) > Math.abs(to.y - from.y) * 0.6;
     for (let s = 1; s <= steps; s++) {
       const p = { x: from.x + ((to.x - from.x) * s) / steps, y: from.y + ((to.y - from.y) * s) / steps };
+      let pushed = false;
       for (const ball of balls) {
-        // Медленно или сверху к кому можно подвести мышку и взять его, толкается он снизу и на ходу
-        if (!ball.bed?.seen || onTop(ball) || !along || Math.abs(speed) < 60 * unit) continue;
-        if (p.y < ball.y - ball.r * 0.2 || p.y > edge(ball.bed, ball.x) + BELOW * unit) continue;
+        // Толкается ком снизу, у самого снега. За верхнюю половину его можно взять, на ходу он от мышки не убегает
+        if (!ball.bed?.seen || onTop(ball) || !along) continue;
+        if (p.y < ball.y + ball.r * (Math.abs(speed) < 90 * unit ? 0.35 : 0.15) || p.y > edge(ball.bed, ball.x) + BELOW * unit) continue;
         const gap = (ball.x - p.x) * side;
-        if (gap > ball.r + 4 * unit || gap < -ball.r * 0.5) continue;
+        if (gap > ball.r * 0.5 + 4 * unit || gap < -ball.r * 0.5) continue;
         if (gap < ball.r * 0.35) roll(ball, (ball.r * 0.35 - gap) * side);
         if (ball.bed) stick(ball);
         ball.vx = speed * 0.5;
-        ball.touched = performance.now();
+        ball.touched = ball.pushed = performance.now();
         wake();
+        pushed = true;
         break;
       }
+      if (pushed) continue; // снег собирает сам ком
       const bed = bedAt(p, BELOW);
       if (!bed) continue;
       const k = bed.scale;
@@ -673,9 +751,9 @@ export function drifting(layer, flake) {
       pour(bed, ahead, taken * 0.92, 9 * k);
       let heap = 0;
       for (let i = column(bed, ahead - 13 * k); i <= column(bed, ahead + 13 * k); i++) heap += bed.snow[i] * k * across(bed);
-      if (heap < mass((BALL.least + 0.5) * k) || balls.some((b) => b.bed === bed && Math.abs(b.x - ahead) < b.r + 10 * k)) continue;
+      if (heap < mass((LEAST + 0.5) * k) || balls.some((b) => b.bed === bed && Math.abs(b.x - ahead) < b.r + 10 * k)) continue;
       const amount = scoop(bed, ahead, 16 * k);
-      if (amount < mass(BALL.least * k)) pour(bed, ahead, amount, 9 * k);
+      if (amount < mass(LEAST * k)) pour(bed, ahead, amount, 9 * k);
       else {
         const ball = create(ahead, 0, amount, bed);
         ball.y = seat(ball);
@@ -685,7 +763,18 @@ export function drifting(layer, flake) {
   };
 
   let finger = 0; // когда был палец: после касания браузер шлёт ещё и события мыши
-  const free = (e) => !e.target.closest?.(BUSY) && !document.querySelector('dialog[open]');
+  const free = (e) => !document.querySelector('dialog[open]') && (!e.target.closest?.(BUSY) || Boolean(under(at(e.touches?.[0] ?? e), -2 * unit)));
+  let taken = false; // это нажатие досталось кому, кнопка под ним его не получит
+  addEventListener('pointerdown', (e) => {
+    taken = !calm.matches && !e.button && !document.querySelector('dialog[open]') && Boolean(under(at(e), -2 * unit));
+    if (taken) e.stopPropagation();
+  }, true);
+  addEventListener('click', (e) => {
+    if (!taken || !e.detail) return; // detail 0 у нажатия с клавиатуры
+    taken = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
   addEventListener('mousemove', (e) => {
     if (e.timeStamp - finger < 900) return;
     const p = at(e);
@@ -693,8 +782,9 @@ export function drifting(layer, flake) {
     if (held) carry(p);
     else {
       if (before && p.t - before.t < 220 && !e.buttons && !document.querySelector('dialog[open]')) push(before, p);
-      const near = free(e) && (under(p, 2) || bedAt(p));
+      const near = free(e) && (under(p, 6) || bedAt(p));
       document.documentElement.classList.toggle('ny-hand', Boolean(near));
+      document.documentElement.classList.toggle('ny-ball', Boolean(near && !calm.matches && under(p, -2 * unit)));
     }
     document.documentElement.classList.toggle('ny-hold', Boolean(held));
     before = p;

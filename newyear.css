@@ -2,7 +2,11 @@
 .ny-snow, .ny-garland { position: fixed; z-index: -1; left: 0; pointer-events: none; }
 .ny-snow { top: 0; width: 100%; height: 100%; }
 .ny-drifts { position: absolute; z-index: 4; left: 0; pointer-events: none; }
+/* Когда берёшь снег, текст рядом не выделяется */
+.home, section.panel { -webkit-user-select: none; user-select: none; }
+:is(.home, section.panel) :is(input, textarea) { -webkit-user-select: text; user-select: text; }
 .ny-hand { cursor: grab; }
+.ny-ball * { cursor: grab !important; }
 .ny-hold, .ny-hold * { cursor: grabbing !important; }
 .ny-garland { top: env(safe-area-inset-top); width: 100%; height: 44px; overflow: hidden; }
 .ny-garland svg { display: block; }
