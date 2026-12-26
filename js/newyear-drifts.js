@@ -1,6 +1,8 @@
 // Живой снег на панелях: копится, сдвигается мышкой или пальцем, катается в комья, бросается, складывается в снеговика.
 // Часть новогоднего оформления, запускается из js/newyear.js. Рисует на своём холсте поверх игры, нажатия холст не ловит.
 
+import { tossing } from './newyear-toss.js';
+
 const GRAVITY = 1500; // точек в секунду за секунду, как и все размеры ниже, при --snow: 1
 const STEP = 2.5; // ширина столбика снега
 const LAYER = 5; // ровный слой, на нём растут сугробы
@@ -9,6 +11,8 @@ const LEAST = 7; // радиус самого маленького кома, н�
 const HARD = 720; // скорость удара, от которой ком рассыпается
 const REST = 5000; // сколько миллисекунд расчищенное место остаётся чистым
 const MELT = 45000; // через сколько брошенный ком начинает таять, снеговик не тает
+const TALL = 5; // снеговик из стольких комьев бросает снежок в экран
+const WINDUP = 0.6; // секунд на замах
 const BELOW = 18; // насколько ниже кромки мышка ещё толкает снег
 const BUSY = 'a, button, input, select, textarea, label, summary, dialog, [role=option], .cuts'; // здесь нажатие достаётся игре
 
@@ -71,6 +75,8 @@ export function drifting(layer, flake) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const picture = flake();
   const grain = texture();
+  const toss = tossing(grain);
+  let throwing; // { ball, target, side, age } пока снеговик замахивается
   const beds = new Map(); // снег каждой панели. По месту на экране, потому что игра перерисовывает панели
   let balls = []; // все комья. У лежащего снизу below пуст, у остальных это ком под ними
   let bits = []; // летящие хлопья
@@ -126,7 +132,8 @@ export function drifting(layer, flake) {
     if (canvas.hidden) { // во время раунда панелей нет, снег ждёт на своём экране
       balls = balls.filter((b) => base(b).bed);
       bits = [];
-      held = undefined;
+      held = throwing = undefined;
+      toss.stop();
     }
   };
 
@@ -316,8 +323,7 @@ export function drifting(layer, flake) {
     let best;
     for (const b of balls) {
       if (mine.includes(b) || onTop(b) || !base(b).bed?.seen) continue;
-      const high = tower(base(b)).length;
-      if (high + mine.length > 3 || ball.r > b.r * 1.25) continue;
+      if (ball.r > b.r * 1.25) continue;
       const far = Math.hypot(ball.x - b.x, ball.y - (b.y - (b.r + ball.r) * 0.84));
       if (ball.y < b.y && far < b.r * reach && (!best || far < best.far)) best = { b, far };
     }
@@ -326,6 +332,54 @@ export function drifting(layer, flake) {
   const stack = (ball, below) => {
     Object.assign(ball, { below, bed: undefined, vx: 0, vy: 0, touched: performance.now() });
     base(ball).vx = 0;
+    base(ball).ready = performance.now() + 700;
+  };
+
+  /** Высокий снеговик сразу бросает снежок, потом изредка повторяет. */
+  const aim = () => {
+    const now = performance.now();
+    if (throwing || !toss.free() || held || document.querySelector('dialog[open]')) return;
+    const ball = balls.find((b) => b.bed?.seen && now > b.ready && tower(b).length >= TALL);
+    if (!ball) return;
+    const typing = document.activeElement?.matches('input, textarea');
+    const again = ball.thrown === tower(ball).length;
+    ball.ready = now + 30000 + Math.random() * 30000;
+    if (typing && again) return; // пока человек пишет, не отвлекает
+    ball.thrown = tower(ball).length;
+    const target = toss.target();
+    throwing = { ball, target, side: target.x + scrollX > ball.x ? 1 : -1, age: 0 };
+    wake();
+  };
+  /** Рука с поднятым снежком: куда она отведена от плеча. Без броска опущена. */
+  const arm = (ball, side, b) => {
+    const rest = { x: side * b * 0.75, y: -b * (side > 0 ? 0.62 : 0.3) };
+    if (throwing?.ball !== ball || throwing.side !== side) return rest;
+    const { age } = throwing;
+    const up = age < WINDUP ? clamp(age / (WINDUP * 0.6), 0, 1) : Math.max(0, 1 - (age - WINDUP) / 0.14); // замах и резкий бросок
+    return { x: rest.x + (side * b * 0.42 - rest.x) * up, y: rest.y + (-b * 1.35 - rest.y) * up };
+  };
+  const shoulder = (body, side) => ({ x: body.x + side * body.r * 0.86, y: body.y - body.r * 0.2 });
+  const palm = (ball) => {
+    const body = tower(ball).at(-2);
+    const from = shoulder(body, throwing.side);
+    const way = arm(ball, throwing.side, body.r);
+    return { x: from.x + way.x, y: from.y + way.y, r: body.r * 0.42 * clamp(throwing.age / (WINDUP * 0.5), 0.01, 1) };
+  };
+  const swing = (passed) => {
+    if (!throwing) return false;
+    const { ball, target } = throwing;
+    if (!balls.includes(ball) || !ball.bed?.seen || tower(ball).length < TALL) {
+      throwing = undefined; // снеговика развалили на замахе
+      return false;
+    }
+    const before = throwing.age;
+    throwing.age += passed;
+    if (before < WINDUP && throwing.age >= WINDUP) {
+      const from = palm(ball);
+      toss.launch({ x: from.x, y: from.y - scrollY, r: ball.r * 0.35, turn: 0, lumps: ball.lumps }, target);
+    }
+    if (throwing.age > WINDUP + 0.3) throwing = undefined;
+    return true;
   };
 
   const fly = (ball, passed) => {
@@ -426,6 +480,8 @@ export function drifting(layer, flake) {
       ball.y += (to.y - ball.y) * pull;
       ball.turn -= Math.atan2(Math.sin(ball.turn), Math.cos(ball.turn)) * pull;
     }
+    if (swing(passed)) busy = true;
+    if (toss.step(passed, sharp, ({ x, y, r }) => { for (let i = 0; i < 16; i++) shed(x + (Math.random() * 2 - 1) * r, y + scrollY + (Math.random() * 2 - 1) * r, 60 * unit * unit, (Math.random() * 2 - 1) * 260); })) busy = true;
     bits = bits.filter((b) => (b.age += passed) < b.life);
     for (const b of bits) {
       b.vy += 620 * unit * passed;
@@ -539,7 +595,7 @@ export function drifting(layer, flake) {
     pen.arc(x, y, r, 0, 7);
     pen.fill();
   };
-  /** Из двух или трёх комьев получается снеговик: лицо и руки, у высокого ещё и шарф. */
+  /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и шарф. */
   const dress = (list) => {
     const head = list.at(-1);
     const body = list.at(-2);
@@ -547,16 +603,19 @@ export function drifting(layer, flake) {
     const b = body.r;
     pen.lineCap = pen.lineJoin = 'round';
     for (const side of [-1, 1]) {
-      const at = [body.x + side * b * 0.86, body.y - b * 0.2];
+      const from = shoulder(body, side);
+      const way = arm(list[0], side, b);
+      const fork = { x: from.x + way.x * 0.64, y: from.y + way.y * 0.64 };
       pen.strokeStyle = '#4b3420';
       pen.lineWidth = Math.max(1.2, b * 0.09);
       pen.beginPath();
-      pen.moveTo(...at);
-      pen.lineTo(at[0] + side * b * 0.75, at[1] - b * (side > 0 ? 0.62 : 0.3));
-      pen.moveTo(at[0] + side * b * 0.48, at[1] - b * (side > 0 ? 0.4 : 0.19));
-      pen.lineTo(at[0] + side * b * 0.78, at[1] - b * (side > 0 ? 0.22 : 0.02));
+      pen.moveTo(from.x, from.y);
+      pen.lineTo(from.x + way.x, from.y + way.y);
+      pen.moveTo(fork.x, fork.y);
+      pen.lineTo(fork.x + side * b * 0.3, fork.y + b * 0.18);
       pen.stroke();
     }
+    if (throwing?.ball === list[0] && throwing.age < WINDUP) drawBall({ ...palm(list[0]), turn: 0, lumps: body.lumps });
     if (list.length > 2) {
       const neck = y + r * 0.8;
       pen.strokeStyle = '#9c2233';
@@ -573,8 +632,8 @@ export function drifting(layer, flake) {
       pen.quadraticCurveTo(x, neck + r * 0.22, x + r * 0.68, neck - r * 0.12);
       pen.stroke();
     }
-    // Смотрит туда, где мышка или палец
-    const aim = { x: ((before?.x ?? x + 90) - x) / (110 * unit), y: ((before?.y ?? y) - y) / (110 * unit) };
+    // Смотрит туда, где мышка или палец, а при броске прямо на игрока
+    const aim = throwing?.ball === list[0] ? { x: 0, y: 0 } : { x: ((before?.x ?? x + 90) - x) / (110 * unit), y: ((before?.y ?? y) - y) / (110 * unit) };
     const far = Math.max(1, Math.hypot(aim.x, aim.y));
     head.look ??= { x: 0, y: 0 };
     head.look.x += (aim.x / far - head.look.x) * 0.14;
@@ -614,6 +673,7 @@ export function drifting(layer, flake) {
       pen.drawImage(picture, b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
     }
     pen.globalAlpha = 1;
+    toss.draw(pen, sharp, scrollY, drawBall);
   };
 
   /* Кадры идут, только пока что-то движется, в покое снег растёт раз в секунду */
@@ -641,6 +701,7 @@ export function drifting(layer, flake) {
     if (document.hidden) return;
     grow(1);
     melt(1);
+    aim();
     if (frame) measure();
     else refresh();
   }, 1000);
