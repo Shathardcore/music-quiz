@@ -36,6 +36,32 @@ function drifts(key, count) {
   });
 }
 
+/** Неровности снега на коме: мягкие тени без чётких краёв. Рисуются один раз и вращаются вместе с комом. */
+function texture() {
+  const size = 320;
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  const pen = canvas.getContext('2d');
+  const image = pen.createImageData(size, size);
+  const layers = [[4, 0.45], [9, 0.3], [24, 0.2], [80, 0.2]].map(([cells, part]) => ({ cells, part, grid: Float32Array.from({ length: (cells + 2) ** 2 }, Math.random) }));
+  const soft = (t) => t * t * (3 - 2 * t);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (const { cells, part, grid } of layers) {
+        const u = (x / size) * cells;
+        const v = (y / size) * cells;
+        const at = Math.floor(v) * (cells + 2) + Math.floor(u);
+        const a = soft(u % 1);
+        const b = soft(v % 1);
+        sum += part * ((grid[at] * (1 - a) + grid[at + 1] * a) * (1 - b) + (grid[at + cells + 2] * (1 - a) + grid[at + cells + 3] * a) * b);
+      }
+      image.data.set([112, 146, 166, clamp((sum - 0.42) * 150, 0, 44)], (y * size + x) * 4);
+    }
+  }
+  pen.putImageData(image, 0, 0);
+  return canvas;
+}
+
 const stretch = (from, count) => Float32Array.from({ length: count }, (_, i) => from[Math.round((i / (count - 1)) * (from.length - 1))]);
 
 export function drifting(layer, flake) {
@@ -44,6 +70,7 @@ export function drifting(layer, flake) {
   const app = document.getElementById('app');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const picture = flake();
+  const grain = texture();
   const beds = new Map(); // снег каждой панели. По месту на экране, потому что игра перерисовывает панели
   let balls = []; // все комья. У лежащего снизу below пуст, у остальных это ком под ними
   let bits = []; // летящие хлопья
@@ -198,7 +225,7 @@ export function drifting(layer, flake) {
 
   const create = (x, y, amount, bed) => {
     const roll = Math.random;
-    const ball = { x, y, r: Math.sqrt(amount / Math.PI), vx: 0, vy: 0, turn: roll() * 7, bed, touched: performance.now(), pushed: 0, lumps: Array.from({ length: 11 }, () => 0.965 + roll() * 0.07), dents: Array.from({ length: 6 }, () => ({ at: roll() * 7, far: 0.15 + roll() * 0.65, size: 0.16 + roll() * 0.2 })) };
+    const ball = { x, y, r: Math.sqrt(amount / Math.PI), vx: 0, vy: 0, turn: roll() * 7, bed, touched: performance.now(), pushed: 0, lumps: Array.from({ length: 11 }, () => 0.965 + roll() * 0.07) };
     balls.push(ball);
     return ball;
   };
@@ -211,20 +238,6 @@ export function drifting(layer, flake) {
     const bed = ball.bed ?? shown().find((s) => ball.x > s.box.left && ball.x < s.box.left + s.box.width && Math.abs(ball.y + ball.r - s.box.top) < ball.r * 1.5);
     if (bed) pour(bed, ball.x, mass(ball.r) * 0.55, ball.r * 1.6);
     for (let i = 0; i < 6; i++) shed(ball.x + (Math.random() * 1.4 - 0.7) * ball.r, ball.y + (Math.random() * 1.4 - 0.7) * ball.r, mass(ball.r) * 0.16, push / unit);
-  };
-
-  /** Мелкий ком прилипает к большому, если они коснулись. Возвращает, цел ли этот ком. */
-  const stick = (ball) => {
-    for (const other of balls) {
-      if (other === ball || other.bed !== ball.bed || Math.abs(other.x - ball.x) > other.r + ball.r) continue;
-      const [small, big] = ball.r < other.r ? [ball, other] : [other, ball];
-      if (small.r > big.r * 0.62 || onTop(small)) continue;
-      big.r = Math.hypot(big.r, small.r);
-      shed(small.x, small.y, mass(small.r) * 0.15);
-      balls = balls.filter((b) => b !== small);
-      if (small === ball) return false;
-    }
-    return true;
   };
 
   /** Ком едет по снегу и собирает его. */
@@ -257,12 +270,13 @@ export function drifting(layer, flake) {
     }
     return y;
   };
-  /** Наклон снега под комом: больше нуля, если ниже справа. */
+  /** Наклон сугроба под комом: больше нуля, если ниже справа. Слой, который ком собирает на ходу, горкой не считается. */
   const tilt = (ball) => {
     const { bed, r } = ball;
     const from = Math.max(bed.box.left, ball.x - r * 0.7);
     const to = Math.min(bed.box.left + bed.box.width, ball.x + r * 0.7);
-    return to > from ? (surface(bed, to) - surface(bed, from)) / (to - from) : 0;
+    const hill = (x) => edge(bed, x) - Math.max(0, bed.snow[column(bed, x)] - 2 * LAYER) * bed.scale;
+    return to > from ? (hill(to) - hill(from)) / (to - from) : 0;
   };
 
   /** Комья не проходят друг в друга: лежащие раздвигаются, снеговик стоит на месте. */
@@ -394,7 +408,6 @@ export function drifting(layer, flake) {
         ball.vx *= Math.exp(-passed * 2.4);
         roll(ball, ball.vx * passed);
         busy = true;
-        if (ball.bed && !stick(ball)) continue;
       } else ball.vx = 0;
       if (ball.bed && balls.includes(ball)) {
         const y = seat(ball);
@@ -504,7 +517,7 @@ export function drifting(layer, flake) {
     }
     pen.save();
     pen.translate(0, 0.07 * r + 1);
-    pen.fillStyle = '#0b120955';
+    pen.fillStyle = '#0b120933';
     pen.fill(outline);
     pen.restore();
     const tone = pen.createRadialGradient(-r * 0.38, -r * 0.45, r * 0.1, -r * 0.15, -r * 0.18, r * 1.25);
@@ -515,19 +528,8 @@ export function drifting(layer, flake) {
     pen.fillStyle = tone;
     pen.fill(outline);
     pen.clip(outline);
-    for (const d of ball.dents) {
-      const a = d.at + ball.turn;
-      const cx = Math.cos(a) * d.far * r;
-      const cy = Math.sin(a) * d.far * r;
-      pen.fillStyle = '#8eabba24';
-      pen.beginPath();
-      pen.arc(cx, cy, d.size * r, 0, 7);
-      pen.fill();
-      pen.fillStyle = '#ffffff4d';
-      pen.beginPath();
-      pen.arc(cx + d.size * r * 0.25, cy + d.size * r * 0.3, d.size * r * 0.85, 0, 7);
-      pen.fill();
-    }
+    pen.rotate(ball.turn);
+    pen.drawImage(grain, -r * 1.05, -r * 1.05, r * 2.1, r * 2.1);
     pen.restore();
   };
 
@@ -707,26 +709,29 @@ export function drifting(layer, flake) {
   /** Толкать: снег сгребается вперёд, из горки сразу получается ком и катится под мышкой. */
   const push = (from, to) => {
     const far = Math.hypot(to.x - from.x, to.y - from.y);
-    const steps = Math.min(200, Math.ceil(far / (4 * unit)) || 1);
-    const speed = clamp((to.x - from.x) / Math.max(0.008, (to.t - from.t) / 1000), -900 * unit, 900 * unit);
+    const steps = Math.min(600, Math.ceil(far / (4 * unit)) || 1);
+    const speed = clamp((to.x - from.x) / clamp((to.t - from.t) / 1000, 0.008, 0.05), -900 * unit, 900 * unit);
     const side = Math.sign(to.x - from.x);
     const along = Math.abs(to.x - from.x) > Math.abs(to.y - from.y) * 0.6;
+    const level = Math.abs(to.x - from.x) > Math.abs(to.y - from.y) * 1.5;
     for (let s = 1; s <= steps; s++) {
       const p = { x: from.x + ((to.x - from.x) * s) / steps, y: from.y + ((to.y - from.y) * s) / steps };
       let pushed = false;
-      for (const ball of balls) {
-        // Толкается ком снизу, у самого снега. За верхнюю половину его можно взять, на ходу он от мышки не убегает
-        if (!ball.bed?.seen || onTop(ball) || !along) continue;
-        if (p.y < ball.y + ball.r * (Math.abs(speed) < 90 * unit ? 0.35 : 0.15) || p.y > edge(ball.bed, ball.x) + BELOW * unit) continue;
+      for (const ball of [...balls]) {
+        // Толкается от самого края и только туда, куда идёт мышка. Сверху и наискосок её можно подвести к кому, не сдвинув его
+        if (!ball.bed?.seen || onTop(ball) || !level) continue;
+        const high = p.y - ball.y;
+        if (high < ball.r * -0.4 || p.y > edge(ball.bed, ball.x) + BELOW * unit) continue;
+        const rim = Math.sqrt(ball.r ** 2 - Math.min(Math.abs(high), ball.r * 0.5) ** 2);
         const gap = (ball.x - p.x) * side;
-        if (gap > ball.r * 0.5 + 4 * unit || gap < -ball.r * 0.5) continue;
-        if (gap < ball.r * 0.35) roll(ball, (ball.r * 0.35 - gap) * side);
-        if (ball.bed) stick(ball);
-        ball.vx = speed * 0.5;
+        if (gap > rim || gap < -rim * 0.2) continue;
+        const move = Math.abs(to.x - from.x) / steps;
+        ball.vx = Math.abs(speed) < 150 * unit ? 0 : speed * 0.5; // от медленной мышки не убегает, его легко взять
         ball.touched = ball.pushed = performance.now();
+        roll(ball, Math.min(rim - gap, move * 1.5) * side); // мышка вошла сверху: ком едет вместе с ней, а не отпрыгивает
+        part();
         wake();
         pushed = true;
-        break;
       }
       if (pushed) continue; // снег собирает сам ком
       const bed = bedAt(p, BELOW);
@@ -762,6 +767,8 @@ export function drifting(layer, flake) {
     }
   };
 
+  let away = true; // мышка была за окном, и её путь оттуда снег не толкает
+  document.documentElement.addEventListener('mouseleave', () => (away = true));
   let finger = 0; // когда был палец: после касания браузер шлёт ещё и события мыши
   const free = (e) => !document.querySelector('dialog[open]') && (!e.target.closest?.(BUSY) || Boolean(under(at(e.touches?.[0] ?? e), -2 * unit)));
   let taken = false; // это нажатие досталось кому, кнопка под ним его не получит
@@ -781,13 +788,14 @@ export function drifting(layer, flake) {
     if (held && !e.buttons) drop();
     if (held) carry(p);
     else {
-      if (before && p.t - before.t < 220 && !e.buttons && !document.querySelector('dialog[open]')) push(before, p);
+      if (before && !away && !e.buttons && !document.querySelector('dialog[open]')) push(before, p);
       const near = free(e) && (under(p, 6) || bedAt(p));
       document.documentElement.classList.toggle('ny-hand', Boolean(near));
       document.documentElement.classList.toggle('ny-ball', Boolean(near && !calm.matches && under(p, -2 * unit)));
     }
     document.documentElement.classList.toggle('ny-hold', Boolean(held));
     before = p;
+    away = false;
     if (balls.some((b) => b.below)) wake(); // снеговик поворачивается за мышкой
   }, { passive: true });
   addEventListener('mousedown', (e) => {
@@ -831,7 +839,7 @@ export function drifting(layer, flake) {
         }
       }
       if (touch?.way === 'push') e.preventDefault();
-      if (p.t - before.t < 220 && !document.querySelector('dialog[open]')) push(before, p);
+      if (!document.querySelector('dialog[open]')) push(before, p);
     }
     before = p;
   }, { passive: false });
