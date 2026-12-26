@@ -684,6 +684,10 @@ document.addEventListener('visibilitychange', keepAwake);
 /** why: 'left' игрок вышел сам, 'closed' ведущий закрыл комнату, 'replaced' место заняла другая вкладка, 'lost' связь не вернулась. */
 function leave(text, why = 'left') {
   document.querySelector('dialog')?.remove();
+  if (state?.duel && !state.solo && self()?.stats.total && state.phase !== 'lobby' && !self()?.hearts) { // выбывший уходит, не дожидаясь конца: его счёт больше не изменится
+    saveRecord();
+    syncRecords().catch((e) => console.warn(e));
+  }
   link?.close();
   if (why !== 'lost') dropSeat(playerId(), why === 'replaced');
   toastBox.textContent = '';
@@ -1412,7 +1416,8 @@ function lobby(fresh) {
               if (state.settings.mode === 'artists' && !state.settings.artists.length) artistsDialog();
               else send({ type: 'start' });
             } }, t('start')),
-            state.solo ? el('p.gauge', { 'data-gauge': '', 'aria-live': 'polite' }) : el('p', { 'data-wait': '' }))));
+            !state.solo && el('p', { 'data-wait': '' }),
+            el('p.gauge', { 'data-gauge': '', 'aria-live': 'polite' }))));
   }
   const $ = (s) => app.querySelector(s);
   $('[data-notice]').hidden = !state.notice;
@@ -1450,10 +1455,10 @@ function lobby(fresh) {
     $('[data-wait]').hidden = state.isHost;
     $('[data-wait]').textContent = t('waitStart', { name: state.players.find((p) => p.host)?.name });
   }
+  drawGauge();
   if (fresh) showPage(); // он подбирает размер, поэтому лишние настройки уже должны быть скрыты
   if (state.solo) {
     const table = tableNow();
-    drawGauge();
     const mine = TABLES.filter(bestIn);
     $('[data-people]').replaceChildren(...mine.length
       ? mine.map((id) => el(id === table ? 'li.now' : 'li', el('span.who', el('span', t(id)), bestIn(id).typed && typedMark()), el('b.points', String(bestIn(id).score))))
@@ -1480,17 +1485,21 @@ function teamButton(p) {
   return el(`button.team.c${p.team}`, { type: 'button', 'data-team': p.id, 'aria-label': `${name}. ${t('changeTeam', { name: p.name })}`, onclick: () => send({ type: 'team', id: p.id }) }, name);
 }
 
-// Рекорды одиночной игры. Какие партии идут в зачёт, решает tableOf в records.js.
+// Рекорды игры одному и в комнате. Какие партии идут в зачёт, решает tableOf в records.js.
 // Хранятся в records2: прежние, с множителем до ×3, с нынешними несравнимы.
-const recordKey = (mode) => boardOf({ mode: isHigher(mode) ? 'higher' : mode, typed: isTyped(mode), rounds: isDuel(mode) ? 'endless' : state.settings.rounds, seconds: state.settings.seconds });
+const recordKey = (mode) => boardOf({ mode: isHigher(mode) ? 'higher' : mode, typed: isTyped(mode), rounds: isDuel(mode) || isHigher(mode) ? 'endless' : state.settings.rounds, seconds: state.settings.seconds });
 /** Чего не хватает партии для рекорда: подпись и настройки, которые это исправят. */
 function missing() {
   const { mode, duel } = state.settings;
+  if (!SOLO_MODES.includes(mode)) return ['noTable']; // там другие очки
   const long = duel || isHigher(); // раундов без счёта
   const usual = long ? { seconds: 20 } : { rounds: 10, seconds: 20 };
   if (isOther()) return mode === 'popular' ? ['needTwo', { among: 2, ...usual }] : ['needReverse', { twist: 'reverse', ...usual }];
   return [long ? 'needSeconds' : 'needRounds', usual];
 }
+
+/** Настройки комнаты меняет только ведущий. */
+const canFix = () => state.isHost && Boolean(missing()[1]);
 
 /**
  * Рычаг общей таблицы. Включён, когда игрок участвует и партия идёт в зачёт. Неподходящие настройки сами его выключают,
@@ -1505,6 +1514,7 @@ function drawGauge() {
   const change = () => {
     const joined = online.joined();
     if (!tableNow()) {
+      if (!canFix()) return;
       send({ type: 'settings', ...missing()[1] });
       if (joined) return;
     }
@@ -1520,6 +1530,7 @@ function drawGauge() {
     gauge.append(el('button', { type: 'button', role: 'switch', 'data-share': '', onclick: change }, el('i', { 'aria-hidden': 'true' }), el('span', el('b', t('shared')), el('small')), lever()));
   }
   const button = gauge.firstChild;
+  button.disabled = !table && !canFix();
   button.setAttribute('aria-checked', on);
   button.querySelector('small').textContent = t(!table ? missing()[0] : joined ? 'seenByAll' : 'seenByYou');
 }
@@ -1547,11 +1558,11 @@ const bestNow = () => (tableNow() && bestIn(tableNow())?.score) ?? 0;
 function saveRecord() {
   if (!tableNow()) return;
   const board = recordKey(state.settings.mode);
-  const score = recordScore(state.players[0].score);
+  const score = recordScore(state.record.score);
   store.set('lastBoard', board); // с неё откроется таблица на главной
   if (score <= (store.get('records2')?.[board] ?? 0)) return;
   store.set('records2', { ...store.get('records2'), [board]: score });
-  store.set('recordRounds', { ...store.get('recordRounds'), [board]: state.n });
+  store.set('recordRounds', { ...store.get('recordRounds'), [board]: state.record.rounds });
 }
 
 // ---------- общая таблица рекордов ----------
@@ -2320,12 +2331,25 @@ function final(fresh) {
     el('h1', title),
     state.notice && el('p.notice', t(state.notice.key, state.notice)),
     finalTabs(),
-    el('div.boardbox', { 'data-page': 'board' }, board(true)),
+    el('div.boardbox', { 'data-page': 'board' }, board(true), roomRecord()),
     state.isHost
       ? el('div.row.acts', el('button.btn', { type: 'button', onclick: () => send({ type: 'start' }) }, t('again')), el('button.btn.quiet', { type: 'button', onclick: () => send({ type: 'lobby' }) }, t('changeMode')))
       : el('p.acts', t('waitHost')),
     playedList()));
   showPage();
+}
+
+/** Рекорд игрока после партии в комнате. Он бывает меньше счёта: сердечек там может быть больше трёх. */
+function roomRecord() {
+  if (!tableNow()) return null;
+  const best = bestNow();
+  const score = recordScore(state.record.score);
+  saveRecord();
+  const cut = state.record.score < self().score ? `, ${t(isHigher() ? 'untilFirst' : 'untilThird')}` : '';
+  const line = topLine();
+  const [button, place] = line.children;
+  line.replaceChildren(el('div', (score || best) > 0 && el('b', score > best ? `${t('roomRecord', { n: score })}${cut}` : t('roomBest', { n: best })), place), button);
+  return line;
 }
 
 function finalTabs() {

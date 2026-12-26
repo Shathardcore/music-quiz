@@ -1123,3 +1123,30 @@ test('таблица: одно фото Spotify это один человек, 
   assert.equal(merged.total, 59);
   assert.equal(onePerPerson({ total: 60, me: { place: 55, photo: null }, rows: [row(1, 'jez', 'a', 9), row(2, 'jez', 'a', 8)] }).me.place, 54);
 });
+
+test('рекорд из комнаты: «На вылет» до третьей ошибки, без сердечек вся партия, у каждого свой', async (t) => {
+  const { client } = await setup(t);
+  const plans = { anna: '+-+--++++-', boris: '++++++++++' };
+  const seat = {};
+  for (const [name, plan] of Object.entries(plans)) seat[name] = await client(name, '', (m, c) => {
+    if (m.phase !== 'play' || m.round.mine !== null) return;
+    const right = m.round.options.findIndex((o) => decodeURIComponent(m.round.audio).includes(`${o.title}.mp3`));
+    c.send({ type: 'answer', n: m.n, choice: plan[m.n - 1] === '-' ? (right + 1) % 4 : right });
+  });
+  const { anna, boris } = seat;
+  const scoreOf = (m) => m.players.find((p) => p.id === m.me).score;
+  anna.send({ type: 'likes', tracks: tracks('A', 60) });
+  anna.send({ type: 'settings', duel: true, hearts: 5 });
+  anna.send({ type: 'start' });
+  const end = await anna.until((m) => m.phase === 'final' || m.n >= 9);
+  const third = anna.all.find((m) => m.phase === 'reveal' && m.n === 5);
+  assert.deepEqual(end.record, { score: scoreOf(third), rounds: 5 });
+  assert.ok(scoreOf(end) > end.record.score);
+  assert.equal(boris.last.record.score, scoreOf(boris.last));
+  anna.send({ type: 'lobby' });
+  await anna.until((m) => m.phase === 'lobby');
+  anna.send({ type: 'settings', duel: false, rounds: 5 });
+  anna.send({ type: 'start' });
+  const whole = await anna.until((m) => m.phase === 'final');
+  assert.deepEqual(whole.record, { score: scoreOf(whole), rounds: 5 });
+});

@@ -92,7 +92,7 @@ const ownFirst = (list) => list.sort((a, b) => b.owners.length - a.owners.length
 
 const catalogOf = (pool) => [...pool.values()].map(({ title, artist, artists }) => ({ title, artist, artists }));
 
-const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0 });
+const newStats = () => ({ right: 0, streak: 0, best: 0, ms: 0, marks: [], move: 0, misses: 0, record: { score: 0, rounds: 0 } });
 
 export class Room {
   constructor(code, music, { loadMs = 6000, revealMs = 8000, backMs = 20_000, graceMs = 6000, fieldTimes = {}, solo = false, save = () => {} } = {}) {
@@ -943,6 +943,7 @@ export class Room {
     p.multiplier = bluffer || this.campaign ? 1 : multiplier(s.streak);
     p.gained = Math.round(p.base * p.multiplier);
     if (!this.campaign) p.score += p.gained; // там счёт партии даёт земля
+    this.keepRecord(s, p.gained, Boolean(a?.right));
     while (s.marks.length < this.n - 1) s.marks.push('none'); // вошёл посреди игры
     s.marks.push(bluffer ? 'own' : a?.right ? 'right' : a ? 'wrong' : 'none');
     if (bluffer) return;
@@ -951,6 +952,15 @@ export class Room {
       s.right++;
       s.ms += a.ms;
     }
+  }
+
+  /** Счёт для таблицы рекордов. В комнате сердечек бывает больше, поэтому он, как в игре одному, растёт только до третьей ошибки, в «Выше или ниже» до первой. */
+  keepRecord(s, gained, right) {
+    const lives = this.isHigher() ? 1 : this.duel ? 3 : Infinity;
+    if (s.misses >= lives) return;
+    if (!right) s.misses++;
+    s.record.score += gained;
+    s.record.rounds++;
   }
 
   places() {
@@ -987,6 +997,7 @@ export class Room {
       notice: this.notice,
       waiting: this.waiting ? [...this.waiting].map((id) => this.players.get(id)?.name).filter(Boolean) : null,
       me: p.publicId,
+      record: p.stats.record, // у каждого свой, отправляет его браузер самого игрока
       isHost: p.id === this.hostId,
       n: this.n,
       players: [...this.players.values()].map((q) => ({

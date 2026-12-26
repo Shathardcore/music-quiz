@@ -33,15 +33,23 @@ export function withOldTyped(best) {
   return moved.length ? { ...best, ...Object.fromEntries(moved) } : null;
 }
 
+const AGAIN = [600, 2000]; // паузы перед повторами, когда связи с сервером нет
 async function call(path, body) {
-  const res = await fetch(URL + path, {
-    method: 'POST',
-    // Без content-type браузер не делает лишний предварительный запрос
-    body: JSON.stringify({ game: 'guezus', ...body }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`records ${path}: ${res.status}`);
-  return res.json();
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await fetch(URL + path, {
+        method: 'POST',
+        // Без content-type браузер не делает лишний предварительный запрос
+        body: JSON.stringify({ game: 'guezus', ...body }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return await res.json();
+      throw Object.assign(new Error(`records ${path}: ${res.status}`), { final: res.status < 500 });
+    } catch (e) {
+      if (e.final || e.name === 'TimeoutError' || tries === AGAIN.length) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, AGAIN[tries]));
+  }
 }
 
 /** Какие рекорды ещё не в таблице. sent: что и с какой карточкой {name, avatar, photo} отправлено в прошлый раз. */
