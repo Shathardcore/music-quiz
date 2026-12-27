@@ -1,7 +1,8 @@
 // Новогоднее оформление. Живёт отдельно от игры: ничего из неё не вызывает, и игра о нём не знает.
-// Выключается в js/config.js (NEW_YEAR). Здесь снегопад и гирлянда, живой снег на панелях в js/newyear-drifts.js, колпак в newyear.css.
+// Выключается в js/config.js (NEW_YEAR). Здесь снегопад и гирлянда с верёвочкой, которой её гасят, живой снег на панелях в js/newyear-drifts.js, колпак в newyear.css.
 import { NEW_YEAR } from './config.js';
 
+const BULB = 'M0 3C4 6 4.500 9 3.600 12Q2.400 15.500 0 17Q-2.400 15.500-3.600 12C-4.500 9-4 6 0 3';
 const COLORS = ['#ffd45e', '#ff7a5c', '#b5e36a', '#8fd0ea'];
 
 /** Слой позади игры: не ловит нажатия и не виден программам чтения с экрана. */
@@ -13,8 +14,124 @@ function layer(tag, name) {
   return node;
 }
 
+/** Верёвочка с деревянной ручкой: потянул или нажал, гирлянда гаснет или зажигается. Выбор запоминается. */
+function cord(box) {
+  const NAMES = { ru: 'Гирлянда', uk: 'Гірлянда', en: 'Garland' };
+  const PULL = 24; // на сколько точек вытянуть, чтобы щёлкнуло
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ny-cord';
+  button.innerHTML = `<svg aria-hidden="true"><path stroke="#0c120a" stroke-opacity=".45" stroke-width="3.500"/><path stroke="#d9c48c" stroke-width="2"/><path stroke="#8d7440" stroke-width="2" stroke-dasharray="1.500 3"/>
+    <g><path d="M-2.500-3H2.500L3 0C6.500 3 7 9 5.500 13C4.500 16-4.500 16-5.500 13C-7 9-6.500 3-3 0Z" fill="#b3392f"/><path d="M2.700 0C6 3.500 6.500 9 5.200 13C4.600 14.800 2 15.300-.500 15.300C3.500 12 4.200 5 2.700 0Z" fill="#6f1a22"/><path d="M-3.400 3C-5.200 6-5 10-3.800 12.500" fill="none" stroke="#ff9d84" stroke-width="1.600" stroke-linecap="round"/><path d="M-5.800 8.500Q0 11 5.800 8.500" fill="none" stroke="#e9c768" stroke-width="1.600"/></g></svg>`;
+  const lines = button.querySelectorAll('svg > path');
+  const knob = button.querySelector('g');
+  document.documentElement.append(button);
+
+  let length = 60;
+  let size = 1; // во сколько раз крупнее ручка
+  let top = 0;
+  let x = 0, y = 0, vx = 0, vy = 0; // насколько ручка отведена от покоя и её скорость
+  let grip; // { x, y, done } пока верёвочку держат
+  let frame, last;
+
+  const lit = () => !box.classList.contains('ny-dark');
+  const name = () => {
+    button.setAttribute('aria-label', NAMES[document.documentElement.lang] ?? NAMES.en);
+    button.setAttribute('aria-pressed', String(lit()));
+  };
+  const draw = () => {
+    const middle = button.clientWidth / 2;
+    const end = top + length + y;
+    const slack = Math.max(0, -y) * 0.8; // отпущенная верёвочка подскакивает и на миг провисает
+    for (const line of lines) line.setAttribute('d', `M${middle} ${top}Q${middle + x * 0.25 + slack} ${(top + end) / 2} ${middle + x} ${end}`);
+    knob.setAttribute('transform', `translate(${middle + x} ${end}) rotate(${(-x / length) * 57}) scale(${size})`);
+  };
+  const swing = (now) => {
+    const passed = Math.min(0.03, (now - (last ?? now)) / 1000);
+    last = now;
+    if (!grip) {
+      vx += (-90 * x - 2.4 * vx) * passed;
+      vy += (-420 * y - 13 * vy) * passed;
+      x += vx * passed;
+      y += vy * passed;
+    }
+    const still = !grip && Math.abs(x) + Math.abs(y) < 0.15 && Math.abs(vx) + Math.abs(vy) < 2;
+    if (still || (calm.matches && !grip)) x = y = vx = vy = 0;
+    draw();
+    frame = still || grip || calm.matches ? undefined : requestAnimationFrame(swing);
+  };
+  const move = () => {
+    if (frame) return;
+    last = undefined;
+    frame = requestAnimationFrame(swing);
+  };
+  const toggle = () => {
+    box.classList.toggle('ny-dark');
+    try { localStorage.setItem('garland', lit() ? 'on' : 'off'); } catch { /* без памяти просто не запомнится */ }
+    name();
+    if (!calm.matches) box.firstElementChild?.animate([{ transform: 'none' }, { transform: 'translateY(3px)' }, { transform: 'translateY(-1px)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' });
+  };
+  const tug = () => {
+    toggle();
+    vy = 330;
+    vx += 25;
+    move();
+  };
+
+  button.addEventListener('mousedown', (e) => e.preventDefault()); // фокус остаётся в игре, пробел и Enter достаются ей
+  button.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    button.setPointerCapture(e.pointerId);
+    grip = { x: e.clientX - x, y: e.clientY - y, done: false, moved: false };
+  });
+  button.addEventListener('pointermove', (e) => {
+    if (!grip) return;
+    const far = Math.max(-6, e.clientY - grip.y);
+    x = Math.max(-26, Math.min(26, (e.clientX - grip.x) * 0.6));
+    y = far < PULL ? far : PULL + 26 * (1 - Math.exp(-(far - PULL) / 40)); // дальше тянется всё туже
+    if (Math.hypot(e.clientX - grip.x, far) > 5) grip.moved = true;
+    if (!grip.done && far >= PULL) {
+      grip.done = true;
+      toggle();
+    }
+    move();
+  });
+  button.addEventListener('pointerup', () => {
+    if (!grip) return;
+    const { moved } = grip;
+    grip = undefined;
+    if (moved) move();
+    else tug();
+  });
+  button.addEventListener('lostpointercapture', () => {
+    if (!grip) return;
+    grip = undefined;
+    move();
+  });
+  button.addEventListener('pointerenter', (e) => {
+    if (e.pointerType !== 'mouse' || grip) return;
+    vx += Math.max(-60, Math.min(60, (e.movementX || 1) * 8)); // мышка задела, качнулась
+    move();
+  });
+  button.addEventListener('click', (e) => { if (!e.detail) tug(); }); // с клавиатуры и из программ чтения с экрана
+  button.addEventListener('focus', name);
+  try { box.classList.toggle('ny-dark', localStorage.getItem('garland') === 'off'); } catch { /* память закрыта, гирлянда горит */ }
+  name();
+
+  return (at, high) => {
+    const wide = innerWidth > 1180; // уже этого поля узкие: верёвочка короче и у самого края, чтобы не лечь на кнопки
+    length = wide ? 64 : 30;
+    size = wide ? 1.3 : 0.95;
+    top = high;
+    button.style.left = `${(wide ? at : Math.max(at, innerWidth - 9)) - button.clientWidth / 2}px`;
+    draw();
+  };
+}
+
 function garland() {
   const box = layer('div', 'ny-garland');
+  const hang = cord(box);
   let drawn = 0;
   const draw = () => {
     if (innerWidth === drawn) return;
@@ -34,8 +151,12 @@ function garland() {
         const x = (i + at) * span;
         const y = 2 + 2 * at * (1 - at) * sag;
         const n = i * bulbs + k;
+        if (n === count * bulbs - 1) { // вместо последней лампочки висит верёвочка
+          hang(x * scale, y * scale);
+          continue;
+        }
         const tilt = (at - 0.5) * 40;
-        lamps += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${tilt.toFixed(1)})" fill="${COLORS[n % 4]}"><g class="ny-light" style="--turn:${n % 4}"><circle cy="9" r="15" opacity=".12"/><circle cy="9" r="9.500" opacity=".22"/></g><path d="M0 3C4 6 4.500 9 3.600 12Q2.400 15.500 0 17Q-2.400 15.500-3.600 12C-4.500 9-4 6 0 3"/><path d="M-1.300 7.500Q-2.200 10-1.200 12.500" fill="none" stroke="#fff" stroke-opacity=".7" stroke-linecap="round"/><rect x="-2.300" y="-1" width="4.600" height="5" rx="1" fill="#1a2414"/></g>`;
+        lamps += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${tilt.toFixed(1)})" fill="${COLORS[n % 4]}" style="--at:${(1 - x / width).toFixed(2)}"><g class="ny-glow"><g class="ny-light" style="--turn:${n % 4}"><circle cy="9" r="15" opacity=".12"/><circle cy="9" r="9.500" opacity=".22"/></g></g><path d="${BULB}"/><path class="ny-off" d="${BULB}" fill="#131b10"/><path d="M-1.300 7.500Q-2.200 10-1.200 12.500" fill="none" stroke="#fff" stroke-opacity=".7" stroke-linecap="round"/><rect x="-2.300" y="-1" width="4.600" height="5" rx="1" fill="#1a2414"/></g>`;
       }
     }
     box.innerHTML = `<svg width="${drawn}" height="${44 * scale}" viewBox="0 0 ${width} 44"><path d="${wire}" fill="none" stroke="#141b11" stroke-width="2"/>${lamps}</svg>`;
