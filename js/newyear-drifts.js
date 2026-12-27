@@ -1,6 +1,7 @@
 // Живой снег на панелях: копится, сдвигается мышкой или пальцем, катается в комья, бросается, складывается в снеговика.
 // Часть новогоднего оформления, запускается из js/newyear.js. Рисует на своём холсте поверх игры, нажатия холст не ловит.
 
+import { coat, early, hat, outfit, sleeve } from './newyear-outfits.js';
 import { tossing } from './newyear-toss.js';
 
 const GRAVITY = 1500; // точек в секунду за секунду, как и все размеры ниже, при --snow: 1
@@ -595,16 +596,22 @@ export function drifting(layer, flake) {
     pen.arc(x, y, r, 0, 7);
     pen.fill();
   };
-  /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и шарф. */
+  /** Из двух и больше комьев получается снеговик: лицо и руки, с трёх ещё и наряд по росту. */
   const dress = (list) => {
     const head = list.at(-1);
     const body = list.at(-2);
     const { x, y, r } = head;
     const b = body.r;
+    const look = outfit(list.length);
+    if (look) coat(pen, body, head, look);
     pen.lineCap = pen.lineJoin = 'round';
     for (const side of [-1, 1]) {
       const from = shoulder(body, side);
       const way = arm(list[0], side, b);
+      if (look) {
+        sleeve(pen, from, way, b, look);
+        continue;
+      }
       const fork = { x: from.x + way.x * 0.64, y: from.y + way.y * 0.64 };
       pen.strokeStyle = '#4b3420';
       pen.lineWidth = Math.max(1.2, b * 0.09);
@@ -616,34 +623,20 @@ export function drifting(layer, flake) {
       pen.stroke();
     }
     if (throwing?.ball === list[0] && throwing.age < WINDUP) drawBall({ ...palm(list[0]), turn: 0, lumps: body.lumps });
-    if (list.length > 2) {
-      const neck = y + r * 0.8;
-      pen.strokeStyle = '#9c2233';
-      pen.lineWidth = r * 0.34;
-      pen.lineCap = 'butt';
-      pen.beginPath();
-      pen.moveTo(x + r * 0.3, neck + r * 0.05);
-      pen.lineTo(x + r * 0.5, neck + r * 0.95);
-      pen.stroke();
-      pen.lineCap = 'round';
-      pen.strokeStyle = '#c93a4a';
-      pen.beginPath();
-      pen.moveTo(x - r * 0.68, neck - r * 0.12);
-      pen.quadraticCurveTo(x, neck + r * 0.22, x + r * 0.68, neck - r * 0.12);
-      pen.stroke();
-    }
+    if (look) drawBall(head); // голова поверх воротника и плеч
+    if (look && early(look)) hat(pen, head, look);
     // Смотрит туда, где мышка или палец, а при броске прямо на игрока
     const aim = throwing?.ball === list[0] ? { x: 0, y: 0 } : { x: ((before?.x ?? x + 90) - x) / (110 * unit), y: ((before?.y ?? y) - y) / (110 * unit) };
     const far = Math.max(1, Math.hypot(aim.x, aim.y));
     head.look ??= { x: 0, y: 0 };
     head.look.x += (aim.x / far - head.look.x) * 0.14;
     head.look.y += (aim.y / far - head.look.y) * 0.14;
-    const { look } = head;
-    const face = { x: x + look.x * 0.26 * r, y: y + (look.y * 0.24 - 0.02) * r };
-    for (const side of [-1, 1]) dot(face.x + side * 0.31 * (1 - Math.abs(look.x) * 0.12) * r, face.y - r * 0.16, Math.max(1, r * 0.1), '#2a2a26');
+    const gaze = head.look;
+    const face = { x: x + gaze.x * 0.26 * r, y: y + (gaze.y * (look && gaze.y < 0 ? 0.08 : 0.24) + (look ? 0.06 : -0.02)) * r }; // под шапкой глаза ниже
+    for (const side of [-1, 1]) dot(face.x + side * 0.31 * (1 - Math.abs(gaze.x) * 0.12) * r, face.y - r * 0.16, Math.max(1, r * 0.1), '#2a2a26');
     // Морковка: круглое основание и кончик в сторону взгляда
     const root = { x: face.x, y: face.y + r * 0.12 };
-    const tip = { x: root.x + look.x * 0.72 * r, y: root.y + look.y * 0.5 * r };
+    const tip = { x: root.x + gaze.x * 0.72 * r, y: root.y + gaze.y * 0.5 * r };
     const long = Math.hypot(tip.x - root.x, tip.y - root.y) || 1;
     const wide = { x: (-(tip.y - root.y) / long) * 0.1 * r, y: ((tip.x - root.x) / long) * 0.1 * r };
     dot(root.x, root.y, r * 0.1, '#e2703a');
@@ -653,6 +646,7 @@ export function drifting(layer, flake) {
     pen.lineTo(root.x - wide.x, root.y - wide.y);
     pen.closePath();
     pen.fill();
+    if (look && !early(look)) hat(pen, head, look);
   };
 
   const draw = () => {
