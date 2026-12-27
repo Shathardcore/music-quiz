@@ -11,6 +11,17 @@
 .ny-garland { top: env(safe-area-inset-top); width: 100%; height: 44px; overflow: hidden; }
 .ny-garland svg { display: block; }
 .ny-light { animation: ny-twinkle 4.8s ease-in-out calc(var(--turn) * -1.2s) infinite; }
+.ny-glow, .ny-off { transition: opacity .16s calc(var(--at) * .45s); }
+.ny-off { opacity: 0; }
+.ny-dark .ny-glow { opacity: 0; }
+.ny-dark .ny-off { opacity: .62; }
+.ny-dark .ny-light { animation: none; }
+/* Верёвочка от гирлянды висит на полях, на телефоне поля узкие */
+.ny-cord { position: fixed; z-index: 3; top: env(safe-area-inset-top); width: 40px; height: 100px; padding: 0; border: 0; border-radius: 0 0 12px 12px; background: none; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.ny-cord:active { cursor: grabbing; }
+.ny-cord:focus-visible { outline: 2px solid #ffd45e; outline-offset: -2px; }
+.ny-cord svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; fill: none; pointer-events: none; }
+@media (max-width: 1180px) { .ny-cord { width: 20px; height: 54px; } }
 @keyframes ny-twinkle { 0%, 45%, 100% { opacity: 1; } 70% { opacity: .15; } }
 
 /* Живой снег рисует js/newyear-drifts.js, --snow это его масштаб */
@@ -28,5 +39,5 @@
 @media (max-width: 760px) { .brand { --unit: calc(40px / 64); } }
 
 /* Телефон боком: у верхнего края места нет */
-@media (max-height: 500px) and (orientation: landscape) { .ny-garland { display: none; } .brand::after { transform: scale(.75); transform-origin: 60% 57%; } }
-@media (prefers-reduced-motion: reduce) { .ny-light { animation: none; } }
+@media (max-height: 500px) and (orientation: landscape) { .ny-garland, .ny-cord { display: none; } .brand::after { transform: scale(.75); transform-origin: 60% 57%; } }
+@media (prefers-reduced-motion: reduce) { .ny-light { animation: none; } .ny-glow, .ny-off { transition: none; } }
