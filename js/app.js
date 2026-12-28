@@ -1702,14 +1702,58 @@ function disc(inner, ring) {
   return el('div.disc', ring, el('div.vinyl'), el('div.label', inner), el('i.pin'), arm);
 }
 
-/** Обложка, которая проясняется к концу раунда. */
+const BLUR = [[0, 15], [0.5, 6], [0.85, 1.6], [1, 0]]; // доля раунда и размытие, то же в @keyframes clear
+const BLUR_DETAIL = 1.5; // точек на ширину размытия, меньше заметно ступеньками
+
+/** Сколько точек по ширине показывать в эту долю раунда. */
+function detailAt(passed) {
+  const next = Math.max(1, BLUR.findIndex(([at]) => at >= passed));
+  const [[from, wide], [to, narrow]] = [BLUR[next - 1], BLUR[next]];
+  const blur = wide + ((narrow - wide) * (passed - from)) / (to - from);
+  return blur > 0 ? Math.ceil((100 * BLUR_DETAIL) / blur) : Infinity;
+}
+
+/** Уменьшает вдвое за раз: за один шаг браузеры берут лишь отдельные точки, и картинка мерцает. */
+function smaller(image, size) {
+  let from = image;
+  for (let side = Math.min(image.naturalWidth, image.naturalHeight); ; ) {
+    const next = Math.max(size, Math.ceil(side / 2));
+    const small = el('canvas', { width: next, height: next });
+    const [w, h] = [from.naturalWidth ?? from.width, from.naturalHeight ?? from.height];
+    small.getContext('2d').drawImage(from, (w - side) / 2, (h - side) / 2, side, side, 0, 0, next, next);
+    if (next <= size) return small;
+    from = small;
+    side = next;
+  }
+}
+
+/**
+ * Обложка, которая проясняется к концу раунда. До ответа на странице только холст, где точек не больше, чем видно сквозь размытие:
+ * чёткую картинку нельзя перетащить, сохранить или открыть долгим нажатием.
+ */
 function sleeve({ picture, leftMs }, count) {
   if (!count) return el('div.disc.sleeve.open', el('div.art', el('img', { src: picture, alt: '' })));
   const total = state.settings.seconds * 1000;
-  const image = el('img', { src: picture, alt: '' });
-  image.style.animationDuration = `${total}ms`;
-  image.style.animationDelay = `${leftMs - total}ms`;
-  return el('div.disc.sleeve', el('div.art', image), count);
+  const canvas = el('canvas');
+  canvas.style.animationDuration = `${total}ms`;
+  canvas.style.animationDelay = `${leftMs - total}ms`;
+  const end = performance.now() + leftMs;
+  const image = new Image();
+  let shown = 0;
+  const draw = () => {
+    const full = Math.min(image.naturalWidth, image.naturalHeight);
+    const passed = 1 - (end - performance.now()) / total;
+    const size = Math.min(full, detailAt(Math.min(1, Math.max(0, passed))));
+    if (size > shown) {
+      const small = smaller(image, size);
+      canvas.width = canvas.height = shown = size;
+      canvas.getContext('2d').drawImage(small, 0, 0);
+    }
+    if (size < full) requestAnimationFrame(() => canvas.isConnected && draw());
+  };
+  image.onload = draw;
+  image.src = picture;
+  return el('div.disc.sleeve', el('div.art', canvas), count);
 }
 
 function countdownRing(leftMs, total = state.settings.seconds * 1000) {
